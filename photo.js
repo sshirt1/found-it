@@ -45,3 +45,134 @@ export function findShelves(px, w, h) {
   const quiet = (c) => { const a = Math.round(c.x * w) + 3, b = Math.round((c.x + c.w) * w) - 3; let n = 0, t = 0; for (let y = 3; y < h - 3; y += 2) for (let x = a; x < b; x++) { if (Math.abs(gx[y * w + x]) + Math.abs(gy[y * w + x]) > 6) n++; t++; } return n / t < 0.06; };
   const keep = out.filter((c) => c.parts.length > 1 || !quiet(c)); return keep.length ? keep : out; // an open door or a side panel isn't a column
 }
+
+// The part of a photo between four corners (top left, top right, bottom right, bottom left, as parts of 1), straightened out: rgb, w × h.
+// Boards look bent and leaning when the picture is taken from an angle; after this they're level and upright.
+export function flatten(d, W, H, q, w, h, c = 4) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q.map(([x, y]) => [x * W, y * H]), ax = x1 - x2, bx = x3 - x2, sx = x0 - x1 + x2 - x3, ay = y1 - y2, by = y3 - y2, sy = y0 - y1 + y2 - y3, D = ax * by - bx * ay || 1e-9;
+  const g = (sx * by - bx * sy) / D, k = (ax * sy - sx * ay) / D, m = [x1 - x0 + g * x1, x3 - x0 + k * x3, x0, y1 - y0 + g * y1, y3 - y0 + k * y3, y0], out = new Uint8ClampedArray(w * h * 3), S = Math.max(1, Math.min(4, Math.round(W * (q[1][0] - q[0][0]) / w)));
+  for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) { let r = 0, gr = 0, b = 0; for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const U = (u + (i + 0.5) / S) / w, V = (v + (j + 0.5) / S) / h, z = g * U + k * V + 1, X = Math.min(W - 1, Math.max(0, ((m[0] * U + m[1] * V + m[2]) / z) | 0)), Y = Math.min(H - 1, Math.max(0, ((m[3] * U + m[4] * V + m[5]) / z) | 0)), p = (Y * W + X) * c; r += d[p]; gr += d[p + 1]; b += d[p + 2]; } const o = (v * w + u) * 3, n = S * S; out[o] = r / n; out[o + 1] = gr / n; out[o + 2] = b / n; }
+  return out;
+}
+
+// What the piece is and how it's laid out. `rgb` is straightened, w × h. hint: 'shelf', 'bin' or 'drawer' when the person said so.
+// → { what: 'bins' | 'bookcase' | 'armoire' | 'drawers' | 'shelves', cols: [{ x, w, parts: [{ h, kind, n }] }] }; n > 1 is that many side by side.
+export function findLayout(rgb, w, h, hint = '') {
+  const N = w * h, L = new Float32Array(N), R = new Float32Array(N), G = new Float32Array(N), px = new Uint8Array(N);
+  for (let i = 0; i < N; i++) { const r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2], s = r + g + b + 24; L[i] = (r + g + b) / 3; R[i] = (r + 8) / s; G[i] = (g + 8) / s; px[i] = r * 0.299 + g * 0.587 + b * 0.114; }
+  findLayout.sure = 0; const stack = hint === 'shelf' || hint === 'drawer' ? null : lids(), grid = hint === 'bin' ? null : boards();
+  let cols = stack || grid || findShelves(px, w, h).map((c) => ({ ...c, parts: c.parts.map((p) => ({ ...p, n: 1 })) }));
+  if (hint) cols = cols.map((c) => ({ ...c, parts: c.parts.map((p) => ({ ...p, kind: hint })) }));
+  const all = cols.flatMap((c) => c.parts), is = (k) => all.every((p) => p.kind === k);
+  return { what: all.some((p) => p.kind === 'rod') ? 'armoire' : is('bin') ? 'bins' : is('drawer') ? 'drawers' : all.reduce((n, p) => n + p.n, 0) >= 4 ? 'bookcase' : 'shelves', cols };
+
+  // Every pixel of about one color, and how much of each level strip has it. Strips may sag or lean a little, so each third is matched on its own.
+  // `slope`: how much brighter it gets from left to right, for furniture that's all one color and only the shading tells a board from its backing.
+  function paint(r, g, l, lo, hi, near, slope = 0) { const m = new Uint8Array(N), at = Float32Array.from({ length: w }, (_, x) => l * Math.exp(slope * (x / w - 0.5))), nn = near * near; for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { const q = at[x]; if (L[i] > q * lo && L[i] < q * hi) { const a = R[i] - r, b = G[i] - g; if (a * a + b * b < nn) m[i] = 1; } } return m; }
+  function ways() { return colors().flatMap(([r, g, l, share]) => [[r, g, l, 0.45, 1.9, 0, share], ...[-0.6, -0.3, 0, 0.3, 0.6].map((k) => [r, g, l, 0.84, 1.2, k, share])]); }
+  function strips(m, from = 0, to = w, T = 6) { const sum = Array.from({ length: T }, (_, t) => { const a = Math.round(from + (to - from) * t / T), b = Math.round(from + (to - from) * (t + 1) / T); return Float32Array.from({ length: h }, (_, y) => { let n = 0; for (let x = a; x < b; x++) n += m[y * w + x]; return n / (b - a); }); }), slack = Math.round(h * 0.008); return Float32Array.from({ length: h }, (_, y) => { let s = 0; for (const c of sum) { let top = 0; for (let d = -slack; d <= slack; d++) top = Math.max(top, c[y + d] || 0); s += top; } return s / T; }); }
+  // the colors worth trying: the ones there's a fair amount of
+  function colors() { const bins = new Map(); for (let y = 1; y < h; y += 2) for (let x = 1; x < w; x += 2) { const i = y * w + x, k = `${Math.round(R[i] / 0.03)},${Math.round(G[i] / 0.03)},${Math.round(Math.log2(L[i] + 12) * 1.6)}`, b = bins.get(k) || [0, 0, 0, 0]; b[0]++; b[1] += R[i]; b[2] += G[i]; b[3] += L[i]; bins.set(k, b); } return [...bins.values()].filter((b) => b[0] > N / 4 * 0.006).sort((a, b) => b[0] - a[0]).slice(0, 26).map((b) => [b[1] / b[0], b[2] / b[0], b[3] / b[0], b[0] * 4 / N]); }
+  function bands(s, need, join, thick) { const out = []; let a = -1; for (let y = 0; y <= h; y++) { const on = y < h && s[y] >= need; if (on && a < 0) a = y; if (!on && a >= 0) { const p = out[out.length - 1]; if (p && a - p[1] <= join) p[1] = y; else out.push([a, y]); a = -1; } } return out.filter(([p, q]) => q - p >= h * 0.006 && q - p <= h * thick); }
+
+  // Stacked bins: lids of one color, about evenly spaced, with plain fronts of another color between them
+  function lids() {
+    let best = null; const mid = [Math.round(w * 0.12), Math.round(w * 0.88)];
+    for (const [r, g, l, lo, hi, slope, share] of ways()) {
+      if (share > 0.5) continue; const s = strips(paint(r, g, l, lo, hi, 0.055, slope)), bs = bands(s, 0.55, Math.round(h * 0.022), 0.2); if (bs.length < 2 || bs.length > 9) continue;
+      const tops = bs.map((b) => b[0]), end = bs[bs.length - 1][1], gaps = tops.slice(1).map((y, i) => y - tops[i]), avg = gaps.reduce((a, b) => a + b, 0) / gaps.length; if (gaps.some((x) => Math.abs(x - avg) > avg * 0.4) || avg < h * 0.07) continue;
+      const cuts = [...tops]; if (h - end < avg * 0.35) cuts.pop(); if (tops[0] > avg * 0.6) cuts.unshift(0); if (cuts.length < 2 || tops[0] > avg * 1.3) continue; // the last strip can be the floor, or the first lid can be out of the picture
+      // the fronts: plain, all alike, and clearly another color than the lids
+      const fronts = cuts.map((y, i) => { const lid = bs.find((b) => b[0] >= y - 1 && b[0] < y + avg * 0.5 && b[0] === y), a = (lid ? lid[1] : y) + 3, b = (cuts[i + 1] ?? h) - 3; let n = 0, sr = 0, sg = 0, sl = 0, busy = 0; for (let yy = a; yy < b; yy++) for (let x = mid[0]; x < mid[1]; x++) { const i1 = yy * w + x; n++; sr += R[i1]; sg += G[i1]; sl += L[i1]; if (Math.abs(L[i1 + 1] - L[i1 - 1]) + Math.abs(L[Math.min(N - 1, i1 + w)] - L[i1 - w]) > 22) busy++; } return n ? { r: sr / n, g: sg / n, l: sl / n, busy: busy / n } : null; });
+      if (fronts.some((f) => !f || f.busy > 0.16)) continue; const plain = Math.max(...fronts.map((f) => f.busy)) < 0.05; const far = fronts.map((f) => Math.max(Math.hypot(f.r - r, f.g - g) / 0.07, Math.abs(Math.log2((f.l + 10) / (l + 10))) / 1.1)); if (Math.min(...far) < (hint === 'bin' ? 0.2 : plain ? 1 : 1.6)) continue;
+      const score = bs.reduce((a, [p, q]) => a + Math.max(...s.slice(p, q)), 0) / bs.length + cuts.length * 0.03 - fronts.reduce((a, f) => a + f.busy, 0) / fronts.length; if (!best || score > best.score) best = { score, cuts, far, busy: fronts.map((f) => f.busy) };
+    }
+    findLayout.lids = best; if (!best) return null; const ends = [...best.cuts, h]; ends[0] = 0; return [{ x: 0, w: 1, parts: best.cuts.map((_, i) => ({ h: (ends[i + 1] - ends[i]) / h, kind: 'bin', n: 1 })) }];
+  }
+
+  // Bookcases: level boards of one color right across, then upright boards of the same color in each row. Rows can be divided in different places.
+  function boards() {
+    const tried = [];
+    function pick(rows, thick) {
+      // book spines can look like upright boards, so of every way to divide a row take the most sensible: sure boards, and no slivers
+      rows = rows.map((ds, i) => ds.map((d) => (rows.some((o, k) => k !== i && o.some((z) => z.peak > 0.93 && Math.abs(z.c - d.c) < w * 0.03 && Math.abs(z.wide - d.wide) < 6)) ? { ...d, peak: Math.min(1, d.peak + 0.2) } : d))); // in line with one in another row
+      const sure = rows.flat().filter((d) => d.peak >= 0.97).map((d) => d.wide).sort((x, y) => x - y), usual = sure.length > 1 ? sure[Math.floor(sure.length * 0.6)] : Math.min(thick, w * 0.04);
+      const good = rows.map((ds) => ds.filter((d) => d.wide >= usual * 0.6 && d.wide <= usual * 2 + 2)), lone = good.filter((d) => d.length).length < 2, div = good.map((ds) => {
+        const c = ds.sort((x, y) => y.peak - x.peak).slice(0, 6).filter((d) => d.peak > (lone ? 0.97 : 0.8)); let top = [0, []];
+        for (let k = 1; k < 1 << c.length; k++) { const on = c.filter((_, i) => k >> i & 1).sort((x, y) => x.c - y.c), xs = [0, ...on.map((d) => d.c), w], ws = xs.slice(1).map((x, i) => x - xs[i]), v = 0.5 + on.reduce((t, d) => t + (d.peak - 0.6) * 0.75, 0) - (1 - Math.min(...ws) / Math.max(...ws)); if (v > top[0]) top = [v, on]; } return top[1];
+      });
+      return div;
+    }
+    const even = (hs) => 1 - Math.sqrt(hs.reduce((t, x) => t + (x / (h / hs.length) - 1) ** 2, 0) / hs.length);
+    let best = null;
+    for (const [r, g, l, lo, hi, slope] of ways()) {
+      const m = paint(r, g, l, lo, hi, 0.05, slope), s = strips(m), sorted = [...s].sort((a, b) => a - b), base = sorted[Math.round(h * 0.4)]; if (base > 0.4) continue;
+      const need = Math.max(0.42, base + 0.24); let bs = bands(s, need, Math.round(h * 0.012), 0.075).filter(([a, b]) => { const y = (a + b) / 2; return y > h * 0.06 && y < h * 0.95; }).filter(([a, b]) => Math.max(...s.slice(a, b)) > need + 0.06);
+      if (!bs.length) continue; const mids = [0, ...bs.map(([a, b]) => (a + b) / 2), h], hs = mids.slice(1).map((y, i) => y - mids[i]), typical = [...hs].sort((a, b) => a - b)[hs.length >> 1]; if (hs.some((x) => x < typical * 0.4) || bs.length > 11) continue;
+      // an upright board that runs the whole height splits it into columns, and each column has shelves of its own
+      const tall = new Float32Array(w); for (let t = 0; t < 12; t++) { const y0 = Math.round(h * t / 12), y1 = Math.round(h * (t + 1) / 12); for (let x = Math.round(w * 0.08); x < w * 0.92; x++) { let top = 0; for (let d = -2; d <= 2; d++) { let n = 0; for (let y = y0; y < y1; y++) n += m[y * w + x + d]; top = Math.max(top, n / (y1 - y0)); } tall[x] += top > 0.6 ? 1 / 12 : 0; } }
+      const post = [...tall].some((v, x) => v > 0.8 && tall[Math.max(0, x - Math.round(w * 0.05))] < 0.55 && tall[Math.min(w - 1, x + Math.round(w * 0.05))] < 0.55);
+      // boards that are only on one side of it: each column has its own shelves. The same on both sides: they go right across
+      const posts = post ? [...tall].map((v, x) => [v, x]).filter(([v]) => v > 0.8).sort((x, y) => y[0] - x[0]).reduce((k, [, x]) => (k.every((z) => Math.abs(z - x) > w * 0.09) ? [...k, x] : k), []).sort((x, y) => x - y) : [], ends = [0, ...posts, w], sides = post ? ends.slice(1).map((x, i) => strips(m, ends[i] + w * 0.03, x - w * 0.03, 3)) : [];
+      const across = !sides.some((p, i) => bands(p, 0.72, Math.round(h * 0.012), 0.075).filter(([y0, y1]) => (y0 + y1) / 2 > h * 0.07 && (y0 + y1) / 2 < h * 0.94).some(([y0, y1]) => sides.some((q, n) => n !== i && Math.max(0, ...q.slice(Math.max(0, y0 - Math.round(h * 0.02)), y1 + Math.round(h * 0.02))) < 0.3)));
+      const thick = [...bs].map(([a, b]) => b - a).sort((x, y) => x - y)[bs.length >> 1]; if (even(hs) < 0.55) continue;
+      const rows = hs.map((_, i) => { // upright boards in this row: narrow, the board's color nearly all the way up, and something else beside them
+        const a = Math.round(i ? bs[i - 1][1] + 2 : h * 0.02), b = Math.round(i < bs.length ? bs[i][0] - 2 : h * 0.98), H = b - a, T = 5, col = new Float32Array(w); if (H < 8) return [];
+        const near = bs.slice(Math.max(0, i - 1), i + 1), wide = Math.round(w * 0.05), sums = new Float32Array(w), ns = new Float32Array(w), own = new Float32Array(w); // how bright the boards above and below are, all along
+        for (const [p, q] of near) for (let y = p; y < q; y++) for (let x = 0; x < w; x++) if (m[y * w + x]) { sums[x] += L[y * w + x]; ns[x]++; }
+        for (let x = 0; x < w; x++) { let t = 0, n = 0; for (let X = Math.max(0, x - wide); X <= Math.min(w - 1, x + wide); X++) { t += sums[X]; n += ns[X]; } own[x] = n > 3 ? t / n : l * Math.exp(slope * (x / w - 0.5)); }
+        const like = (y, x) => { const k = y * w + x, q = L[k] / own[x]; return q > (lo < 0.6 ? 0.5 : 0.72) && q < (lo < 0.6 ? 1.7 : 1.3) && Math.hypot(R[k] - r, G[k] - g) < 0.05; }, off = Math.max(4, Math.round(thick * 0.5) + 3);
+        const other = (k, X, y) => { if (X < 0 || X >= w) return true; const z = y * w + X; return Math.abs(Math.log2((L[k] + 6) / (L[z] + 6))) > 0.13 || Math.hypot(R[k] - R[z], G[k] - G[z]) > 0.03; };
+        for (let x = 0; x < w; x++) for (let t = 0; t < T; t++) { const y0 = a + Math.round(H * t / T), y1 = a + Math.round(H * (t + 1) / T); let top = 0; for (let d = -2; d <= 2; d++) { const X = x + d; if (X < 0 || X >= w) continue; let n = 0; for (let y = y0; y < y1; y++) { const k = y * w + X; if (like(y, X) && other(k, X - off, y) && other(k, X + off, y)) n++; } top = Math.max(top, n / (y1 - y0)); } col[x] += top / T; }
+        const out = []; let p = -1; for (let x = 0; x <= w; x++) { const on = x < w && col[x] >= 0.62; if (on && p < 0) p = x; if (!on && p >= 0) { const c = (p + x) / 2, wide = x - p; if (wide >= 4 && wide <= w * 0.065 && c > w * 0.08 && c < w * 0.92) { let peak = 0; for (let q = p; q < x; q++) peak = Math.max(peak, col[q]); out.push({ c, peak, wide }); } p = -1; } } return out;
+      });
+      const div = pick(rows, thick);
+      const strong = bs.reduce((t, [a, b]) => t + Math.max(...s.slice(a, b)) - base, 0) / bs.length, ev = even(hs), score = strong + ev * 0.5 + Math.min(6, bs.length) * 0.05 + 0.6 * Math.min(1, div.flat().reduce((t, d) => t + Math.max(0, d.peak - 0.75) * 4, 0) / hs.length);
+      const it = { score, thick, lo, slope, mids, div, rows, strong, even: ev, post: post && !across, color: [r, g, l].map((x) => +x.toFixed(2)) }; tried.push(it); if (!best || score > best.score) best = it;
+    }
+    // the same boards seen in several close shades: a real upright board shows in most of them, a book spine in one or two
+    if (best && !best.post) {
+      const like = tried.filter((c) => c.score > best.score - 0.4 && c.strong > best.strong * 0.75 && c.mids.length === best.mids.length && c.mids.every((y, i) => Math.abs(y - best.mids[i]) < h * 0.025)).sort((x, y) => y.score - x.score).slice(0, 8);
+      if (like.length > 2) { const rows = best.rows.map((_, i) => { const all = []; for (const c of like) for (const d of c.rows[i]) { let g = all.find((z) => Math.abs(z.c - d.c) < w * 0.025); if (!g) all.push(g = { c: d.c, peak: 0, wide: d.wide, by: new Map() }); if (d.peak > (g.by.get(c) || 0)) { g.by.set(c, d.peak); if (d.peak > g.peak) { g.peak = d.peak; g.c = d.c; g.wide = d.wide; } } } return all.map((g) => ({ c: g.c, wide: g.wide, peak: g.peak * 0.5 + 0.5 * [...g.by.values()].reduce((x, y) => x + y, 0) / like.length })); }); best = { ...best, div: pick(rows, best.thick), merged: like.length }; }
+    }
+    findLayout.why = best; if (!best || best.post || best.mids.length < 4 || best.strong < 0.3 || (best.div.some((d) => d.length) && best.div.flat().filter((d) => d.peak >= 0.97).length < Math.max(2, best.div.length * 0.45))) return null; const { mids, div } = best, n = div.map((d) => d.length + 1), H = (i) => (mids[i + 1] - mids[i]) / h;
+    if (Math.max(...n) > 4 && Math.min(...n) < 3) return null; // nobody builds that: it's books or boxes that look like boards
+    if (n.every((x) => x === 1)) return null; // no upright boards: the other way of looking does those
+    // divided in the same places all the way down: columns
+    if (n.every((x) => x === n[0]) && div.every((d) => d.every((e, i) => Math.abs(e.c - div[0][i].c) < w * 0.05))) { const xs = [0, ...div[0].map((e) => e.c / w), 1]; return xs.slice(1).map((x, i) => ({ x: xs[i], w: x - xs[i], parts: n.map((_, j) => ({ h: H(j), kind: 'shelf', n: 1 })) })); }
+    { const all = div.flat(); const stray = [0, n.length - 1].some((i) => n[i] === 1 && !n.some((x, k) => k !== i && x === 1)); if (!stray && best.strong > 0.4 && best.even > 0.7 && all.length >= 2 && all.every((d) => d.peak > 0.79)) findLayout.sure = best.score; }
+    return [{ x: 0, w: 1, parts: n.map((k, i) => ({ h: H(i), kind: 'shelf', n: k })) }];
+  }
+}
+
+// Where a stack of bins is in the whole photo, from its lids: four corners as parts of 1, or null when there's no clear stack.
+export function findStack(d, W, H, c = 4) {
+  const w = 160, h = Math.round(w * H / W), rgb = flatten(d, W, H, [[0, 0], [1, 0], [1, 1], [0, 1]], w, h, c), N = w * h, K = new Map(), S = (i) => rgb[i * 3] + rgb[i * 3 + 1] + rgb[i * 3 + 2] + 24; let best = null;
+  const key = (i) => { const s = S(i); return [Math.round((rgb[i * 3] + 8) / s / 0.035), Math.round((rgb[i * 3 + 1] + 8) / s / 0.035)]; };
+  for (let i = 0; i < N; i++) if (S(i) > 150) { const k = key(i).join(); K.set(k, (K.get(k) || 0) + 1); }
+  for (const [k, n] of K) {
+    if (n < N * 0.015 || n > N * 0.4) continue; const [r, g] = k.split(',').map((x) => x * 0.035), on = (i) => { const s = S(i); return s > 110 && Math.hypot((rgb[i * 3] + 8) / s - r, (rgb[i * 3 + 1] + 8) / s - g) < 0.045; };
+    const runs = Array.from({ length: h }, (_, y) => { let a = -1, last = -1, top = [0, 0]; for (let x = 0; x <= w; x++) { if (x < w && on(y * w + x)) { if (a < 0) a = x; last = x; } else if (a >= 0 && (x === w || x - last > 3)) { if (last - a > top[1] - top[0]) top = [a, last]; a = -1; } } return top; });
+    const lids = []; let cur = null; for (let y = 0; y <= h; y++) { const run = runs[y]; if (y < h && run[1] - run[0] > w * 0.2) { if (cur) { cur.b = y; cur.runs.push(run); } else cur = { a: y, b: y, runs: [run] }; } else if (cur && (y === h || y - cur.b > 2)) { if (cur.b - cur.a < h * 0.14) lids.push(cur); cur = null; } }
+    if (lids.length < 2 || lids.length > 9) continue; const e = lids.map((l) => l.runs.reduce((x, y) => (y[1] - y[0] > x[1] - x[0] ? y : x))), gap = lids.slice(1).map((l, i) => l.b - lids[i].b), avg = gap.reduce((x, y) => x + y, 0) / gap.length;
+    if (gap.some((x) => Math.abs(x - avg) > avg * 0.35) || e.some((x, i) => i && Math.min(x[1], e[i - 1][1]) - Math.max(x[0], e[i - 1][0]) < (x[1] - x[0]) * 0.7)) continue;
+    const m = lids.length - 1, y1 = Math.min(h, lids[m].b + gap[m - 1]), slide = (i) => e[m][i] + (e[m][i] - e[0][i]) / m, q = [[e[0][0], Math.max(0, lids[0].a - 1)], [e[0][1] + 1, Math.max(0, lids[0].a - 1)], [slide(1) + 1, y1], [slide(0), y1]].map(([x, y]) => [Math.min(1, Math.max(0, x / w)), Math.min(1, Math.max(0, y / h))]);
+    if (!best || lids.length > best.n) best = { n: lids.length, q };
+  }
+  return best && best.q;
+}
+
+// Straightened and read, given the corners. `hint` as in findLayout.
+export function readCorners(d, W, H, q, hint = '', c = 4, w = 300) {
+  const up = (q[3][1] - q[0][1] + q[2][1] - q[1][1]) * H, side = (q[1][0] - q[0][0] + q[2][0] - q[3][0]) * W, h = Math.max(60, Math.min(w * 3, Math.round(w * up / side)));
+  return { ...findLayout(flatten(d, W, H, q, w, h, c), w, h, hint), q, sure: findLayout.sure };
+}
+// The whole photo, with nobody marking anything: only an answer when it's a clear one, or else null and the person marks the corners.
+export function* readWhole(d, W, H, c = 4) {
+  const s = findStack(d, W, H, c); if (s) { const r = readCorners(d, W, H, s, '', c); if (r.what === 'bins') return r; } yield;
+  // two different boxes have to give the same rows
+  const seen = []; for (const [l, t, r, b] of [[0.18, 0.05, 0.9, 0.97], [0.2, 0.08, 0.86, 0.93], [0.14, 0.05, 0.92, 0.96], [0.1, 0.08, 0.9, 0.92], [0.15, 0.1, 0.85, 0.9], [0.2, 0.06, 0.8, 0.94]]) {
+    const x = readCorners(d, W, H, [[l, t], [r, t], [r, b], [l, b]], 'shelf', c); if (x.sure) { const key = x.cols[0].parts.map((p) => p.n).join(), same = seen.find((y) => y.key === key); if (same) return same.x.sure > x.sure ? same.x : x; seen.push({ key, x }); } yield;
+  }
+  return null;
+}

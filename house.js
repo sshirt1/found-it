@@ -19,13 +19,25 @@ function some(p) {
 // A section is n shelves, drawers or bins (x: side by side) or a hanging rod. "Left shelf", "Hanging rod", "Bin 2", "Right shelf 3"
 const colName = (i, n) => (n < 2 ? '' : n === 2 ? ['Left', 'Right'][i] : n === 3 ? ['Left', 'Middle', 'Right'][i] : `Column ${i + 1}`);
 function groups(lay) { // everything of one kind in one column is numbered together
-  const out = []; lay.forEach((c, ci) => { for (const k of new Set(c.s.map((x) => x.k))) { const count = c.s.filter((x) => x.k === k).reduce((n, x) => n + x.n, 0), many = lay.filter((y) => y.s.some((x) => x.k === k)).length > 1, side = colName(ci, lay.length); out.push({ ci, k, count, side, names: some({ kind: k, count, first: 'top' }).map((x) => (many ? `${side} ${low(x)}` : x)) }); } }); return out;
+  const out = []; lay.forEach((c, ci) => { for (const k of new Set(c.s.map((x) => x.k))) { const rs = divided(c, k); if (rs) { const many = lay.filter((y) => y.s.some((x) => x.k === k)).length > 1, side = colName(ci, lay.length), line = some({ kind: k, count: rs.length, first: 'top' }); out.push({ ci, k, count: rs.length, side, rows: rs, line, names: rs.flatMap((n, i) => Array.from({ length: n }, (_, j) => (rs.length < 2 ? `${n > 3 ? '' : `${colName(j, n)} `}${KINDS[k][0]}${n > 3 ? ` ${j + 1}` : ''}` : `${line[i]}${n < 2 ? '' : n > 3 ? ` spot ${j + 1}` : ` ${low(colName(j, n))}`}`)).map((x) => cap(many ? `${side} ${low(x)}` : x))) }); continue; } const count = c.s.filter((x) => x.k === k).reduce((n, x) => n + x.n, 0), many = lay.filter((y) => y.s.some((x) => x.k === k)).length > 1, side = colName(ci, lay.length); out.push({ ci, k, count, side, names: some({ kind: k, count, first: 'top' }).map((x) => (many ? `${side} ${low(x)}` : x)) }); } }); return out;
 }
+// Rows that are divided from side to side, like a bookcase with upright boards: "Shelf 2 left". How many there are in each row, or null
+function divided(c, k) { const s = c.s.filter((x) => x.k === k); return ['bin', 'box', 'basket', 'hook', 'rod'].includes(k) || !s.some((x) => x.x && x.n > 1) ? null : s.flatMap((x) => (x.x ? [x.n] : Array(x.n).fill(1))); }
 // Every shelf, drawer, bin and rod: { c, s, i, k, name }, column by column
 export function cellsOf(lay) { const g = groups(lay), used = {}; return lay.flatMap((c, ci) => c.s.flatMap((x, si) => Array.from({ length: x.n }, (_, i) => { const id = ci + x.k, at = used[id] = (used[id] ?? -1) + 1; return { c: ci, s: si, i, k: x.k, name: g.find((y) => y.ci === ci && y.k === x.k).names[at] }; }))); }
 export const kindsOf = (p) => (p?.lay?.length ? [...new Set(p.lay.flatMap((c) => c.s.map((x) => x.k)))] : [p?.kind, p?.kind2].filter(Boolean));
+// "second shelf on the left", "shelf 2 left", "left second shelf"; null when this piece isn't one with divided rows
+function rowPart(p, t) {
+  const g = groups(p.lay), all = g.filter((x) => x.rows); if (!all.length || p.lay.length > 1) return null; const w = t.split(' '), kind = w.map(kindOf).find(Boolean), x = kind ? all.find((y) => y.k === kind) : g.length === 1 && all[0]; if (!x) return null;
+  const S = { left: 0, leftmost: 0, right: 2, rightmost: 2, middle: 1, center: 1 }, level = (z) => num(z) && !['a', 'an'].includes(z) || TH.indexOf(z) > 0 || ['top', 'bottom', 'last', 'upper', 'lower', 'highest', 'lowest'].includes(z), mids = w.filter((z) => S[z] === 1).length;
+  let sub = w.map((z) => S[z]).find((z) => z === 0 || z === 2); if (sub == null && mids && (mids > 1 || w.some(level) || x.rows.length < 2)) sub = 1;
+  const spotNo = /\bspot (\w+)/.exec(t)?.[1], rest = w.filter((z, i) => !(z in S && (S[z] !== 1 || sub === 1)) && !(spotNo && (z === 'spot' || w[i - 1] === 'spot')) && !['side', 'hand', 'on', 'the', 'in'].includes(z)); let row = 0;
+  if (x.rows.length > 1) { if (!rest.some(level) && !(sub === 1 && mids > 1) && !(sub !== 1 && mids)) return ''; const v = partOf({ kind: x.k, count: x.rows.length, first: 'top' }, (rest.some(level) ? rest : ['middle', ...rest]).join(' ')); row = x.line.indexOf(v); if (row < 0) return ''; }
+  const n = x.rows[row], at = x.rows.slice(0, row).reduce((a, b) => a + b, 0); if (n < 2) return x.names[at]; if (spotNo) return x.names[at + num(spotNo) - 1] || ''; if (x.rows.length < 2 && n > 3) return x.names[Math.max(0, ...w.map((z) => num(z) || Math.max(0, TH.indexOf(z)))) - 1] || ''; if (sub == null || (sub === 1 && n !== 3)) return ''; return x.names[at + (sub === 2 ? n - 1 : sub)];
+}
 function layPart(p, said) {
   const names = parts(p), t = flat(said), exact = names.find((x) => flat(x) === t); if (exact) return exact;
+  const inRow = rowPart(p, t); if (inRow != null) return inRow;
   const w = t.split(' '), kind = /\bhanging\b/.test(t) ? 'rod' : w.map(kindOf).find(Boolean), sides = { left: 'Left', leftmost: 'Left', right: 'Right', rightmost: 'Right', middle: 'Middle', center: 'Middle' };
   let g = groups(p.lay); if (kind) g = g.filter((x) => x.k === kind || (['bin', 'box', 'basket'].includes(kind) && ['bin', 'box', 'basket'].includes(x.k)));
   const side = w.map((x) => sides[x]).find((x) => x && g.some((y) => y.side === x) && (x !== 'Middle' || w.some((z) => ['top', 'bottom'].includes(z)) || p.lay.length === 3)), rest = w.filter((x) => !side || sides[x] !== side).join(' ');

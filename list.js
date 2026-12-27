@@ -121,12 +121,20 @@ export const spotName = (s) => cap([s.furn, s.furn ? low(s.spot || '') : s.spot]
 // Which piece and part somebody means, given what this room really has
 function settle(rm, cur, said) { // { furn, spot }, or null when the words don't settle it
   const ps = rm?.furn || [], x = flat(said).split(' '), sides = x.filter((y, i) => ['left', 'right'].includes(y) || (['middle', 'center'].includes(y) && x.some((z, k) => k !== i && ['top', 'bottom', 'middle', 'upper', 'lower'].includes(z))) || (y === 'center')).map((y) => (y === 'center' ? 'middle' : y));
-  const near = (p) => p.lay?.length > 1 || sides.every((y) => flat(p.name).split(' ').includes(y)), give = (p) => { const part = partOf(p, p.lay?.length ? said : sides.length && !['left', 'right'].includes(p.first) ? x.filter((y) => !sides.includes(y === 'center' ? 'middle' : y)).join(' ') : said); return part ? { furn: p.name, spot: low(part) } : null; };
+  const near = (p) => p.lay?.length > 1 || p.lay?.[0]?.s.some((s) => s.x && s.n > 1) || sides.every((y) => flat(p.name).split(' ').includes(y)), give = (p) => { const part = partOf(p, p.lay?.length ? said : sides.length && !['left', 'right'].includes(p.first) ? x.filter((y) => !sides.includes(y === 'center' ? 'middle' : y)).join(' ') : said); return part ? { furn: p.name, spot: low(part) } : null; };
   if (cur && /^next\b/.test(flat(said))) return null;
   if (cur && (!sides.length || near(cur) || ['left', 'right'].includes(cur.first))) { const g = give(cur); if (g) return g; }
   const kind = x.map(kindOf).find(Boolean), fit = ps.filter((p) => kindsOf(p).includes(kind) && near(p)); if (!kind || fit.length !== 1) return null;
   const rest = x.filter((y) => !sides.includes(y === 'center' ? 'middle' : y) && !kindOf(y)); return rest.length ? give(fit[0]) : { furn: fit[0].name, spot: '' };
 }
+const isDivided = (p) => p?.lay?.length === 1 && p.lay[0].s.some((s) => s.x && s.n > 1 && !['bin', 'box', 'basket'].includes(s.k));
+// "on the left side", "left side", "in the middle", "left:" from word i; alone: it has to be said as a place of its own
+function sideAt(w, i, alone) {
+  const f = (k) => flat(w[k] || ''); let k = i, said = false; if (['on', 'in', 'at', 'to'].includes(f(k))) { k++; said = true; } if (f(k) === 'the') { k++; } if (f(k) === 'far') k++; const side = { left: 'left', right: 'right', middle: 'middle', center: 'middle' }[f(k)]; if (!side) return null; const the = f(k - 1) === 'the' && k > i;
+  let e = k + 1; while (!stop(w[e - 1]) && ['side', 'hand', 'section', 'part', 'one'].includes(f(e))) { e++; said = true; } if (kindOf(f(e)) && !stop(w[e - 1])) return null; return !alone || said || the || stop(w[e - 1]) ? { side, end: e } : null;
+}
+// The row it's in, "shelf 3", or the one so many further down
+function levelOf(p, spot, more = 0) { const ns = parts(p), level = (x) => x.replace(/ (left|middle|right|spot \d+)$/i, ''), all = [...new Set(ns.map(level))], i = all.findIndex((x) => flat(x) === flat(level(ns.find((y) => flat(y) === flat(spot)) || ''))), at = i >= 0 ? i : all.findIndex((x) => [1, 2, 3].some((k) => { const side = ['left', 'right', 'middle'][k - 1], y = partOf(p, `${spot} ${side}`); return y && level(y) === x; })); return low(all[at < 0 ? -1 : at + more] || (more ? '' : spot)); }
 const only = (t) => { const x = flat(t).split(' ').filter(Boolean); return x.every((y) => EMPTY.has(y)); };
 // Everything at once. `from` is where the last list left off. Gives [{ room, furn, spot, things }] in the order it was said.
 export function readList(text, mine = [], from = {}, house = []) {
@@ -136,8 +144,12 @@ export function readList(text, mine = [], from = {}, house = []) {
   let buf = [], from0 = 0, wait = [], wasBare = false; // words not used yet, and where their last clause began
   const flush = () => { const t = buf.join(' ').replace(/\b(?:and|then)\s*$/i, ''), got = splitThings(t, mine).length; if (got) { for (const x of [...wait, at]) add(x, t); wait = []; } else if (wasBare) wait.push(at); else wait = []; buf = []; from0 = 0; }; // "4, 5 and 6 have socks"
   for (let i = 0; i < w.length;) {
-    const c = buf.slice(from0).join(' '), clause = only(c), h = head(i, clause, { room: at.room, piece: pieceOf(at), bare: wasBare });
+    // a bookcase whose rows are divided: "second shelf, left side", and then "on the right" is still that shelf
+    const c = buf.slice(from0).join(' '), clause = only(c), was0 = pieceOf(at), row0 = clause && isDivided(was0) && at.spot && sideAt(w, i, true);
+    if (row0) { const x = partOf(was0, `${levelOf(was0, at.spot)} ${row0.side}`); if (x) { flush(); at = { room: at.room, furn: at.furn, spot: low(x) }; wasBare = false; i = row0.end; continue; } }
+    const h = head(i, clause, { room: at.room, piece: pieceOf(at), bare: wasBare });
     if (h) {
+      const dv = [h.piece, h.room ? null : was0].find(isDivided); if (dv && h.spot && !h.free) { const nx = /^next\b/i.test(h.spot) && !h.piece ? levelOf(dv, at.spot, 1) : ''; if (nx) h.spot = nx; const s = !partOf(dv, h.spot) && sideAt(w, h.end, false); if (s && partOf(dv, `${h.spot} ${s.side}`)) { h.spot += ' ' + s.side; h.end = s.end; h.over = true; } }
       // inside an armoire with columns, "on the right side" is its right side, for the shelves that follow too
       const arm = !h.room && !h.piece && pieceOf(at), sd = arm?.lay?.length > 1 && /^(left|right|middle|center) (side|section|column|part|half)$/.exec(flat(h.sideOnly ? h.spot : h.furn));
       if (sd) { flush(); at = { ...at, spot: '', side: sd[1] }; if (h.sideOnly || !h.spot) { i = h.end; wasBare = false; continue; } h.furn = ''; }
