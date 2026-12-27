@@ -10,7 +10,15 @@ try {
     if (e.source !== parent) return; const m = e.data;
     try {
       if (m.models) { svc = new PaddleOcrService({ model: m.models, session: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }, processing: { engine: 'canvas-native' } }); await svc.initialize(); say({ ready: 1 }); }
-      else if (m.photo) { const c = document.createElement('canvas'); c.width = m.photo.width; c.height = m.photo.height; c.getContext('2d', { willReadFrequently: true }).drawImage(m.photo, 0, 0); const r = await svc.recognize(c, { flatten: true, strategy: 'per-box', noCache: true, minimumConfidence: 0.4 }); say({ words: (r.results || []).map((x) => ({ t: x.text, c: x.confidence, x: x.box.x, y: x.box.y, w: x.box.width, h: x.box.height })) }); }
+      else if (m.photo) { // once as it is, for boxes, and once turned a quarter, for book spines. In each only the words that lie flat count.
+        const W = m.photo.width, H = m.photo.height, words = [];
+        for (const side of [false, true]) {
+          const c = document.createElement('canvas'); c.width = side ? H : W; c.height = side ? W : H; const g = c.getContext('2d', { willReadFrequently: true }); if (side) { g.translate(0, W); g.rotate(-Math.PI / 2); } g.drawImage(m.photo, 0, 0);
+          const r = await svc.recognize(c, { flatten: true, strategy: 'per-box', noCache: true, minimumConfidence: 0.4, rotateVerticalCrops: false, spaceRecovery: true });
+          for (const x of r.results || []) { const b = x.box; if (b.height > b.width * 1.2) continue; words.push(side ? { t: x.text, c: x.confidence, x: W - b.y - b.height, y: b.x, w: b.height, h: b.width, up: true } : { t: x.text, c: x.confidence, x: b.x, y: b.y, w: b.width, h: b.height, up: false }); }
+          say({ half: 1 });
+        }
+        say({ words }); }
     } catch (x) { say({ error: String(x?.message || x) }); }
   });
   say({ loaded: 1 });

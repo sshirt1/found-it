@@ -28,7 +28,7 @@ export async function readTitles(photo, step = () => {}, set = 'small') {
 }
 // Words → titles: words in a row on one box, or down one spine, belong together. Big letters are most likely the title; small print is offered but not picked.
 export function titles(words) {
-  const ok = words.filter((w) => w.c >= 0.6 && /\p{L}{2}/u.test(w.t)).map((w) => { const up = w.h > w.w * 1.4; return { ...w, up, s: up ? w.w : w.h, a: up ? w.y : w.x, b: up ? w.y + w.h : w.x + w.w, m: up ? w.x + w.w / 2 : w.y + w.h / 2, n: w.t.replace(/\s/g, '').length }; }), out = [];
+  const ok = words.filter((w) => w.c >= 0.6 && /\p{L}{2}/u.test(w.t)).map((w) => { const up = w.up ?? w.h > w.w * 1.4; return { ...w, up, s: up ? w.w : w.h, a: up ? w.y : w.x, b: up ? w.y + w.h : w.x + w.w, m: up ? w.x + w.w / 2 : w.y + w.h / 2, n: w.t.replace(/\s/g, '').length }; }), out = [];
   for (const up of [false, true]) {
     const l = ok.filter((w) => w.up === up).sort((p, q) => p.a - q.a), rows = [];
     for (const w of l) { const r = rows.find((z) => { const p = z[z.length - 1], s = Math.max(p.s, w.s); return Math.abs(p.m - w.m) < s * 0.35 && Math.min(p.s, w.s) / s > 0.6 && w.a - p.b < s * 0.9 && w.a > p.a; }); if (r) r.push(w); else rows.push([w]); }
