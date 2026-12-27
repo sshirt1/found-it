@@ -1,4 +1,5 @@
-// Finding things by a few letters, a plural or a small typo. No page code here (test/search.test.mjs).
+// Finding things by a few letters, a plural, another word for it or a small typo. No page code here (test/search.test.mjs).
+import { otherWays } from './words.js';
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const stem = (w) => (w.length > 4 && w.endsWith('ies') ? w.slice(0, -3) + 'y' : w.length > 4 && /(ch|sh|x|ss)es$/.test(w) ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
 // one letter wrong, missing, extra or swapped
@@ -14,6 +15,7 @@ function near(a, b) {
 function fit(w, h, loose) {
   const s = stem(w), t = stem(h);
   if (h === w || t === s) return 10;
+  if (loose < 0) return 0; // another word for it has to be there as a whole word
   if (h.startsWith(w) || t.startsWith(s)) return 7;
   if (s.length > 3 && t.endsWith(s)) return 5;
   if (loose > 0 && w.length > 2 && h.includes(w)) return 4;
@@ -31,14 +33,16 @@ export function searchItems(D, q) {
   const placeOf = new Map(D.places.map((p) => [p.id, p]));
   const rank = (list, f) => list.map((x) => [f(x), x]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).map(([, x]) => x);
   // Real matches only. Looser ones come up when there is no real one, so "paint" doesn't bring "pants" but "piant" still finds paint.
-  for (const loose of [0, 1, 2]) {
-    const r = {
-      // the name counts most; the note and the place's name help too ("skates garage"). A typo is never matched in a note, where nobody would see why.
-      items: rank(D.items, (i) => { const p = placeOf.get(i.place), n = norm(i.name).split(' '), own = [...n, ...norm(i.info?.by).split(' '), ...(loose > 1 ? [] : norm(i.note).split(' '))], all = [...own, ...norm(p?.room + ' ' + p?.spot).split(' ')]; if (!words.some((w) => score([w], own, loose))) return 0; return score(words, n, loose) * 3 || score(words, all, loose); }),
-      places: rank(D.places, (p) => score(words, norm(p.room + ' ' + p.spot).split(' '), loose)),
-    };
-    if (r.items.length || r.places.length) return { ...r, loose };
-  }
+  const look = (words, loose) => ({
+    // the name counts most; the note and the place's name help too ("skates garage"). A typo is never matched in a note, where nobody would see why.
+    items: rank(D.items, (i) => { const p = placeOf.get(i.place), n = norm(i.name).split(' '), own = [...n, ...norm(i.info?.by).split(' '), ...(loose > 1 ? [] : norm(i.note).split(' '))], all = [...own, ...norm(p?.room + ' ' + p?.spot).split(' ')]; if (!words.some((w) => score([w], own, loose))) return 0; return score(words, n, loose) * 3 || score(words, all, loose); }),
+    places: rank(D.places, (p) => score(words, norm(p.room + ' ' + p.spot).split(' '), loose)),
+  });
+  const any = (r) => r.items.length || r.places.length, real = look(words, 0); if (any(real)) return { ...real, loose: 0 };
+  // "couch" when only a sofa is saved
+  const items = [], places = [], also = []; for (const w of otherWays(words, stem)) { const r = look(w, -1); if (any(r)) also.push(w.join(' ')); for (const i of r.items) if (!items.includes(i)) items.push(i); for (const x of r.places) if (!places.includes(x)) places.push(x); }
+  if (items.length || places.length) return { items, places, loose: 0, also };
+  for (const loose of [1, 2]) { const r = look(words, loose); if (any(r)) return { ...r, loose }; }
   return { items: [], places: [], loose: 0 };
 }
 

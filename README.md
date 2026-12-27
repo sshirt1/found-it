@@ -28,6 +28,11 @@ Remember where things are at home: search "ice skates", see the shelf, tap for a
 - **Bring in a list** (`bring.js`, page `#bring`): a plain-text list with places, corners, books, games and things, made from a photo in any AI chat. `question()` writes the text to send along with the photo; `readBring()` reads the answer.
 - A map's photo can't be deleted from storage while the map uses it (`found_it_photo_free`), because an older copy of the page would tidy it away.
 
+## Keeping an eye on things
+- `items.care` (set by `found_it_care`, which only changes what it's given) holds `low` (on the shopping list), `date` with `what` and `every` (months), `out` (donate, sell, toss) and `due` (when a loan comes back). It's apart from `info`, so editing a thing never loses it.
+- `keep.js` draws the pages `#shopping`, `#dates` and `#declutter`, the buttons on a thing, and "Keep a copy" on the family page (a spreadsheet, or everything as JSON without the family code).
+- `words.js` has other words for the same thing ("couch", "sofa"). `search.js` uses them only when the word itself finds nothing.
+
 ## Claude connector
 - `supabase/functions/found-it/` is a small MCP server (written by hand, no packages) that people add to Claude as a custom connector. The address ends in the family's secret key (`found_it_key`); the app shows it on `#connect`. `index.ts` is the Supabase part, `mcp.js` has the tools and the instructions Claude gets, and all of it goes through `found_it_claude()` in `database.sql`, which only the server may call. It can look, mark, add and change, never delete; `found_it_undo` takes back what it did.
 - Deploy: the function on Supabase is one line that imports `index.ts` from this repository at a fixed commit, with "verify JWT" off. Change that line to the new commit to update it.

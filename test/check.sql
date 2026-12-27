@@ -31,6 +31,15 @@ do $$ declare a jsonb; p uuid := (select v from t where k='place')::uuid; q uuid
   assert jsonb_array_length(a) = 2 and a->0->>'name' = 'Attic' and (a->1->>'done')::boolean; perform public.found_it_room_mark('ATTIC', 'gone'); assert jsonb_array_length(public.found_it_all()->'family'->'rooms') = 1;
 end $$;
 select pg_temp.fails($q$ select public.found_it_room_mark('A', 'x') $q$, 'bad room');
+-- running low, dates, letting go, loans that are due
+do $$ declare a jsonb; i uuid; c jsonb; begin
+  i := (public.found_it_all()->'items'->0->>'id')::uuid; perform public.found_it_care(i, '{"low": true, "date": "2027-02-01", "what": "replace", "every": 3, "junk": 1}'); perform public.found_it_care(i, '{"out": "donate"}');
+  a := public.found_it_all(); c := a->'items'->0->'care'; assert c = '{"low": true, "date": "2027-02-01", "what": "replace", "every": 3, "out": "donate"}', c::text;
+  perform public.found_it_item_info(i, '', '{}'); assert public.found_it_all()->'items'->0->'care' = c, 'editing keeps it';
+  perform public.found_it_lend(i, 'Shai'); perform public.found_it_care(i, '{"due": "2027-01-05", "low": null}'); assert public.found_it_all()->'items'->0->'care'->>'due' = '2027-01-05' and not public.found_it_all()->'items'->0->'care' ? 'low';
+  perform public.found_it_lend(i, ''); assert not public.found_it_all()->'items'->0->'care' ? 'due'; perform public.found_it_care(i, '{"date": null, "out": null}'); assert public.found_it_all()->'items'->0->'care' = '{}';
+  perform pg_temp.fails(format('select public.found_it_care(%L, %L)', i, '{"date": "2027-02-31"}'), 'bad date'); perform pg_temp.fails(format('select public.found_it_care(%L, %L)', i, '{"due": "soon"}'), 'bad date'); perform pg_temp.fails(format('select public.found_it_care(%L, %L)', gen_random_uuid(), '{"low": true}'), 'not found');
+end $$;
 -- the house: rooms, furniture, new names everywhere
 do $$ declare a jsonb; q uuid; q2 uuid; begin
   perform public.found_it_house('rooms', '', '["Bedroom 1", "Closet", " closet ", "", "Garage"]'); a := public.found_it_all()->'family'->'rooms'; assert jsonb_array_length(a) = 3, a::text; assert (a->2->>'done')::boolean, 'garage stays done';

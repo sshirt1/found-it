@@ -132,7 +132,7 @@ begin
     'me', found_it.my_name(),
     'members', (select coalesce(jsonb_agg(jsonb_build_object('id', m.user_id, 'name', m.name, 'owner', m.user_id = x.owner, 'me', m.user_id = auth.uid()) order by m.joined_at), '[]') from found_it.members m where m.family_id = f),
     'places', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'room', p.room, 'spot', p.spot, 'photo', p.photo, 'thumb', p.thumb, 'at', p.updated_at) order by lower(p.room), lower(p.spot)), '[]') from found_it.places p where p.family_id = f),
-    'items', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'place', i.place_id, 'name', i.name, 'note', i.note, 'by', i.by_name, 'at', i.updated_at, 'lent', i.lent_to, 'lentAt', i.lent_at, 'kind', i.kind, 'info', i.info) order by lower(i.name)), '[]') from found_it.items i where i.family_id = f),
+    'items', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'place', i.place_id, 'name', i.name, 'note', i.note, 'by', i.by_name, 'at', i.updated_at, 'lent', i.lent_to, 'lentAt', i.lent_at, 'kind', i.kind, 'info', i.info, 'care', i.care) order by lower(i.name)), '[]') from found_it.items i where i.family_id = f),
     'shots', (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'room', s.room, 'spot', s.spot, 'map', s.map, 'parts', to_jsonb(s.parts), 'done', s.done_at is not null, 'at', s.created_at) order by s.created_at), '[]') from found_it.shots s where s.family_id = f),
     'log', (select coalesce(jsonb_agg(l order by l->>'at' desc), '[]') from (select jsonb_build_object('id', g.id, 'room', g.room, 'what', g.what, 'n', cardinality(g.items) + jsonb_array_length(g.was), 'at', g.at) l from found_it.claude_log g where g.family_id = f and not g.undone and g.at > now() - interval '7 days' order by g.at desc limit 20) q),
     'claude', jsonb_build_object('on', x.claude_key is not null, 'at', x.claude_at),
@@ -245,11 +245,27 @@ create or replace function public.found_it_item_delete(p_id uuid) returns void l
   delete from found_it.items where id = p_id and family_id = found_it.need()
 $$;
 
+-- What a family keeps an eye on, apart from info, so that editing a thing never loses it: low (on the shopping list), date with what it's for and every how many months it comes back, out (to let go of), due (when a loan comes back)
+alter table found_it.items add column if not exists care jsonb not null default '{}';
+create or replace function found_it.care(c jsonb) returns jsonb language plpgsql stable as $$
+declare d text; k text;
+begin
+  foreach k in array array['date', 'due'] loop d := coalesce(c->>k, ''); if d <> '' then begin if d !~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$' then raise exception 'x'; end if; perform d::date; exception when others then raise exception 'bad date'; end; end if; end loop;
+  return jsonb_strip_nulls(jsonb_build_object('low', case when c->>'low' = 'true' then true end, 'due', nullif(c->>'due', ''), 'out', case when c->>'out' in ('donate', 'sell', 'toss') then c->>'out' end))
+    || case when coalesce(c->>'date', '') = '' then '{}'::jsonb else jsonb_strip_nulls(jsonb_build_object('date', c->>'date', 'what', case when c->>'what' in ('expires', 'warranty', 'replace', 'service') then c->>'what' else 'expires' end, 'every', case when c->>'every' in ('1', '2', '3', '6', '12', '24') then (c->>'every')::int end)) end;
+end $$;
+-- Changes only what's in p_set; null takes something off
+create or replace function public.found_it_care(p_id uuid, p_set jsonb) returns void language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need();
+begin
+  if jsonb_typeof(p_set) is distinct from 'object' then raise exception 'bad list'; end if;
+  update found_it.items set care = found_it.care(care || p_set) where id = p_id and family_id = f; if not found then raise exception 'not found'; end if;
+end $$;
 -- Lent out (a name), or back again (nothing). When it was put away stays the same.
 create or replace function public.found_it_lend(p_id uuid, p_to text) returns void language plpgsql security definer set search_path = '' as $$
 declare f uuid := found_it.need(); t text := found_it.clean(p_to, 40);
 begin
-  update found_it.items set lent_to = t, lent_at = case when t = '' then null else now() end where id = p_id and family_id = f;
+  update found_it.items set lent_to = t, lent_at = case when t = '' then null else now() end, care = care - 'due' where id = p_id and family_id = f;
   if not found then raise exception 'not found'; end if;
 end $$;
 -- Everything in one place goes to another, and the first place is taken away. Gives back a photo that nothing uses any more.
