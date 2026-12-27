@@ -2,6 +2,7 @@
 
 Remember where things are at home: search "ice skates", see the shelf, tap for a photo of it.
 
+- Lives at https://foundit.jamesgames.online (the address is in `CNAME`). The old sshirt1.github.io/found-it address forwards there with the part after `#`, so printed labels and invite links keep working.
 - A plain web page on GitHub Pages: `index.html`, `style.css`, `app.js`, `search.js` (forgiving search), `list.js` (spoken lists), `sw.js` (opens with no signal).
 - `database.sql` sets up its own `found_it` section in the shared Supabase project (Gold Star Groove). The page can only call the `found_it_*` functions.
 - No emails or passwords: each device makes its own sign-in, and a family is opened with its 8-character code. The code is the key.
