@@ -18,7 +18,7 @@ export function closeReader() { frame?.remove(); frame = ready = wait = null; } 
 function open(step, set) {
   return ready ||= (async () => {
     let got = 0; const files = Promise.all(SETS[set].map((p) => file(p, (n) => { got += n; step({ mb: got / 1e6 }); }))); files.catch(() => {});
-    frame = document.createElement('iframe'); frame.setAttribute('sandbox', 'allow-scripts'); frame.hidden = true; frame.src = new URL('./reader.html', import.meta.url).href; const up = answer('loaded', 60000); document.body.append(frame); await up;
+    frame = document.createElement('iframe'); frame.setAttribute('sandbox', 'allow-scripts'); frame.hidden = true; frame.src = new URL('./reader.html?v=2', import.meta.url).href; const up = answer('loaded', 60000); document.body.append(frame); await up;
     const [detection, recognition, charactersDictionary] = await files; const ok = answer('ready', 90000); frame.contentWindow.postMessage({ models: { detection, recognition, charactersDictionary } }, '*', [detection, recognition, charactersDictionary]); await ok;
   })().catch((e) => { closeReader(); throw e; });
 }
