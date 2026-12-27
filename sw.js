@@ -1,5 +1,5 @@
 // Opens with no signal: newest version first, the saved copy after 3 seconds or when offline. Photos are kept apart.
-const CACHE = 'found-it-v11', FILES = ['./', './index.html', './style.css', './app.js', './search.js', './list.js', './house.js', './photo.js', './titles.js', './reader.html?v=2', './qr.js', './supabase.js', './manifest.webmanifest', './icon-192.png'];
+const CACHE = 'found-it-v12', FILES = ['./', './index.html', './style.css', './app.js', './search.js', './list.js', './house.js', './photo.js', './titles.js', './reader.html?v=2', './qr.js', './supabase.js', './manifest.webmanifest', './icon-192.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => /^found-it-v/.test(k) && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
