@@ -1,0 +1,244 @@
+-- Found It: remember where things are at home. Everything lives in its own `found_it` schema, apart from every other
+-- app in this Supabase project. The page can only call the public.found_it_* functions below; it can't read the tables.
+-- Safe to run again.
+--
+-- Who's who: each device quietly makes its own sign-in the first time (no email, no password to remember). A family is
+-- opened with its code, so the code is the key: anyone who has it can get in. The person who made the family can change it.
+-- Photos: one per place (a shelf or a bin), kept in the private `found-it` storage bucket under <family id>/<photo id>.jpg.
+
+create schema if not exists found_it;
+revoke all on schema found_it from public, anon, authenticated;
+
+create table if not exists found_it.families (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  code text not null unique,
+  owner uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create table if not exists found_it.members (
+  user_id uuid primary key references auth.users (id) on delete cascade,   -- one family per device
+  family_id uuid not null references found_it.families (id) on delete cascade,
+  name text not null,
+  joined_at timestamptz not null default now()
+);
+create index if not exists members_family on found_it.members (family_id);
+create table if not exists found_it.places (
+  id uuid primary key default gen_random_uuid(),
+  family_id uuid not null references found_it.families (id) on delete cascade,
+  room text not null,
+  spot text not null default '',
+  photo text,                       -- the photo's file name, <photo id>.jpg
+  thumb text,                       -- a tiny copy (about 4 KB) shown in lists, so the real photo loads only when tapped
+  by_name text not null default '',
+  updated_at timestamptz not null default now()
+);
+create index if not exists places_family on found_it.places (family_id);
+create table if not exists found_it.items (
+  id uuid primary key default gen_random_uuid(),
+  family_id uuid not null references found_it.families (id) on delete cascade,
+  place_id uuid not null references found_it.places (id) on delete cascade,
+  name text not null,
+  note text not null default '',
+  by_name text not null default '',
+  updated_at timestamptz not null default now()
+);
+create index if not exists items_family on found_it.items (family_id);
+create index if not exists items_place on found_it.items (place_id);
+create table if not exists found_it.tries (user_id uuid not null, at timestamptz not null default now());
+create index if not exists tries_user on found_it.tries (user_id, at);
+alter table found_it.families enable row level security;
+alter table found_it.members enable row level security;
+alter table found_it.places enable row level security;
+alter table found_it.items enable row level security;
+alter table found_it.tries enable row level security;
+
+-- ---- limits (one place to change them) ----
+create or replace function found_it.lim(k text) returns bigint language sql immutable as $$
+  select case k when 'photos' then 150 when 'places' then 300 when 'items' then 3000 when 'members' then 20
+    when 'all_photos_bytes' then 700000000 end::bigint   -- of the free 1 GB, for every app in the project together
+$$;
+
+-- ---- helpers ----
+create or replace function found_it.clean(t text, n int) returns text language sql immutable as $$
+  select left(btrim(regexp_replace(coalesce(t, ''), '\s+', ' ', 'g')), n)
+$$;
+create or replace function found_it.my_family() returns uuid language sql stable security definer set search_path = '' as $$
+  select family_id from found_it.members where user_id = auth.uid()
+$$;
+create or replace function found_it.need() returns uuid language plpgsql stable security definer set search_path = '' as $$
+declare f uuid := found_it.my_family();
+begin if f is null then raise exception 'no family'; end if; return f; end $$;
+create or replace function found_it.my_name() returns text language sql stable security definer set search_path = '' as $$
+  select name from found_it.members where user_id = auth.uid()
+$$;
+-- 8 letters and numbers, without the ones that look alike (0 O 1 I L)
+create or replace function found_it.new_code() returns text language plpgsql volatile set search_path = '' as $$
+declare a text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; c text; b bytea;
+begin
+  loop
+    b := extensions.gen_random_bytes(16);
+    select string_agg(substr(a, 1 + get_byte(b, i) % 31, 1), '') into c from generate_series(0, 7) i;
+    exit when not exists (select 1 from found_it.families where code = c);
+  end loop;
+  return c;
+end $$;
+
+-- ---- what the page can call ----
+-- Everything in one go (the page keeps a copy, so searching works with no signal).
+create or replace function public.found_it_all() returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare f uuid := found_it.my_family(); r jsonb;
+begin
+  if f is null then return null; end if;
+  select jsonb_build_object(
+    'family', jsonb_build_object('id', x.id, 'name', x.name, 'code', x.code, 'mine', x.owner = auth.uid()),
+    'me', found_it.my_name(),
+    'members', (select coalesce(jsonb_agg(jsonb_build_object('id', m.user_id, 'name', m.name, 'owner', m.user_id = x.owner, 'me', m.user_id = auth.uid()) order by m.joined_at), '[]') from found_it.members m where m.family_id = f),
+    'places', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'room', p.room, 'spot', p.spot, 'photo', p.photo, 'thumb', p.thumb, 'at', p.updated_at) order by lower(p.room), lower(p.spot)), '[]') from found_it.places p where p.family_id = f),
+    'items', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'place', i.place_id, 'name', i.name, 'note', i.note, 'by', i.by_name, 'at', i.updated_at) order by lower(i.name)), '[]') from found_it.items i where i.family_id = f),
+    'photoLimit', found_it.lim('photos')) into r
+  from found_it.families x where x.id = f;
+  return r;
+end $$;
+
+create or replace function public.found_it_create(p_family text, p_me text) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare f uuid; n text := found_it.clean(p_family, 40); me text := found_it.clean(p_me, 30);
+begin
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  if n = '' or me = '' then raise exception 'name needed'; end if;
+  if found_it.my_family() is not null then raise exception 'already in a family'; end if;
+  insert into found_it.families (name, code, owner) values (n, found_it.new_code(), auth.uid()) returning id into f;
+  insert into found_it.members (user_id, family_id, name) values (auth.uid(), f, me);
+  return public.found_it_all();
+end $$;
+
+create or replace function public.found_it_join(p_code text, p_me text, p_same boolean default false) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare f uuid; old uuid; me text := found_it.clean(p_me, 30); c text := upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g'));
+begin
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  if me = '' then raise exception 'name needed'; end if;
+  if found_it.my_family() is not null then raise exception 'already in a family'; end if;
+  perform pg_advisory_xact_lock(hashtext('found_it' || auth.uid()::text));
+  if (select count(*) from found_it.tries where user_id = auth.uid() and at > now() - interval '1 hour') >= 10 then raise exception 'too many tries'; end if;
+  select id into f from found_it.families where code = c;
+  if f is null then
+    -- a raise would undo this insert, so a wrong code answers with an error field instead
+    insert into found_it.tries (user_id) values (auth.uid());
+    delete from found_it.tries where at < now() - interval '1 day';
+    return jsonb_build_object('error', 'wrong code');
+  end if;
+  -- the same person on a new phone (or a browser that forgot): their old device's place is handed over, if they say so
+  select user_id into old from found_it.members where family_id = f and lower(name) = lower(me) order by joined_at limit 1;
+  if old is not null then
+    if not p_same then return jsonb_build_object('error', 'same name'); end if;
+    update found_it.families set owner = auth.uid() where id = f and owner = old;
+    delete from found_it.members where user_id = old;
+  end if;
+  if (select count(*) from found_it.members where family_id = f) >= found_it.lim('members') then raise exception 'family is full'; end if;
+  insert into found_it.members (user_id, family_id, name) values (auth.uid(), f, me);
+  return public.found_it_all();
+end $$;
+
+-- Leave. The last one out closes the family (the page deletes its photos first); if the owner leaves, the next member takes over.
+create or replace function public.found_it_leave() returns void language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need(); nxt uuid;
+begin
+  delete from found_it.members where user_id = auth.uid();
+  select user_id into nxt from found_it.members where family_id = f order by joined_at limit 1;
+  if nxt is null then delete from found_it.families where id = f;
+  else update found_it.families set owner = nxt where id = f and owner = auth.uid(); end if;
+end $$;
+-- Owner only: a new code (the old one stops working), taking a device out, renaming, or deleting it all.
+create or replace function public.found_it_manage(p_do text, p_arg text default null) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need();
+begin
+  if not exists (select 1 from found_it.families where id = f and owner = auth.uid()) then raise exception 'owner only'; end if;
+  if p_do = 'code' then update found_it.families set code = found_it.new_code() where id = f;
+  elsif p_do = 'remove' then delete from found_it.members where family_id = f and user_id = p_arg::uuid and user_id <> auth.uid();
+  elsif p_do = 'rename' then update found_it.families set name = found_it.clean(p_arg, 40) where id = f and found_it.clean(p_arg, 40) <> '';
+  elsif p_do = 'delete' then delete from found_it.families where id = f; return null;
+  else raise exception 'unknown'; end if;
+  return public.found_it_all();
+end $$;
+
+-- Add or change a place. p_photo: null = leave it, '' = no photo, or a file name that has been uploaded.
+create or replace function public.found_it_place(p_id uuid, p_room text, p_spot text, p_photo text default null, p_thumb text default null) returns uuid language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need(); r text := found_it.clean(p_room, 40); s text := found_it.clean(p_spot, 60); v uuid;
+begin
+  if r = '' then raise exception 'name needed'; end if;
+  if p_photo <> '' and p_photo !~ '^[0-9a-f-]{36}\.jpg$' then raise exception 'bad photo'; end if;
+  if p_thumb <> '' and (length(p_thumb) > 12000 or p_thumb !~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$') then raise exception 'bad photo'; end if;
+  if p_id is null then
+    if (select count(*) from found_it.places where family_id = f) >= found_it.lim('places') then raise exception 'too many places'; end if;
+    insert into found_it.places (family_id, room, spot, photo, thumb, by_name) values (f, r, s, nullif(p_photo, ''), nullif(p_thumb, ''), found_it.my_name()) returning id into v;
+  else
+    update found_it.places set room = r, spot = s, photo = case when p_photo is null then photo else nullif(p_photo, '') end,
+      thumb = case when p_photo is null then thumb else nullif(p_thumb, '') end, by_name = found_it.my_name(), updated_at = now()
+      where id = p_id and family_id = f returning id into v;
+    if v is null then raise exception 'not found'; end if;
+  end if;
+  return v;
+end $$;
+create or replace function public.found_it_place_delete(p_id uuid) returns void language sql security definer set search_path = '' as $$
+  delete from found_it.places where id = p_id and family_id = found_it.need()
+$$;
+
+-- Add several things to one place at once.
+create or replace function public.found_it_add(p_place uuid, p_names text[], p_note text default '') returns int language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need(); n int;
+begin
+  if not exists (select 1 from found_it.places where id = p_place and family_id = f) then raise exception 'not found'; end if;
+  if (select count(*) from found_it.items where family_id = f) + coalesce(array_length(p_names, 1), 0) > found_it.lim('items') then raise exception 'too many things'; end if;
+  insert into found_it.items (family_id, place_id, name, note, by_name)
+    select f, p_place, found_it.clean(x, 80), found_it.clean(p_note, 200), found_it.my_name() from unnest(p_names) x where found_it.clean(x, 80) <> '';
+  get diagnostics n = row_count; return n;
+end $$;
+create or replace function public.found_it_item(p_id uuid, p_place uuid, p_name text, p_note text) returns void language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need();
+begin
+  if found_it.clean(p_name, 80) = '' then raise exception 'name needed'; end if;
+  if not exists (select 1 from found_it.places where id = p_place and family_id = f) then raise exception 'not found'; end if;
+  update found_it.items set place_id = p_place, name = found_it.clean(p_name, 80), note = found_it.clean(p_note, 200), by_name = found_it.my_name(), updated_at = now() where id = p_id and family_id = f;
+  if not found then raise exception 'not found'; end if;
+end $$;
+create or replace function public.found_it_item_delete(p_id uuid) returns void language sql security definer set search_path = '' as $$
+  delete from found_it.items where id = p_id and family_id = found_it.need()
+$$;
+
+-- ---- photos ----
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('found-it', 'found-it', false, 400000, array['image/jpeg'])
+  on conflict (id) do update set public = false, file_size_limit = 400000, allowed_mime_types = array['image/jpeg'];
+
+-- May the caller touch this file? Only files in their own family's folder; adding one also needs room left.
+create or replace function public.found_it_photo_ok(p_name text, p_add boolean default false) returns boolean language plpgsql stable security definer set search_path = '' as $$
+declare f uuid := found_it.my_family();
+begin
+  if f is null or p_name !~ ('^' || f::text || '/[0-9a-f-]{36}\.jpg$') then return false; end if;
+  if not p_add then return true; end if;
+  if (select count(*) from storage.objects where bucket_id = 'found-it' and name like f::text || '/%') >= found_it.lim('photos') + 5 then return false; end if;
+  return (select coalesce(sum((metadata ->> 'size')::bigint), 0) from storage.objects) < found_it.lim('all_photos_bytes');
+end $$;
+-- Is there room for another photo? (so the page can explain, instead of just failing)
+create or replace function public.found_it_room() returns text language plpgsql stable security definer set search_path = '' as $$
+declare f uuid := found_it.need();
+begin
+  if (select count(*) from found_it.places where family_id = f and photo is not null) >= found_it.lim('photos') then return 'family'; end if;
+  if (select coalesce(sum((metadata ->> 'size')::bigint), 0) from storage.objects) >= found_it.lim('all_photos_bytes') then return 'all'; end if;
+  return 'ok';
+end $$;
+drop policy if exists "found-it read" on storage.objects;
+drop policy if exists "found-it add" on storage.objects;
+drop policy if exists "found-it delete" on storage.objects;
+create policy "found-it read" on storage.objects for select to authenticated using (bucket_id = 'found-it' and public.found_it_photo_ok(name));
+create policy "found-it add" on storage.objects for insert to authenticated with check (bucket_id = 'found-it' and public.found_it_photo_ok(name, true));
+create policy "found-it delete" on storage.objects for delete to authenticated using (bucket_id = 'found-it' and public.found_it_photo_ok(name));
+
+-- ---- who may call what ----
+do $$ declare r record; begin
+  for r in select p.oid::regprocedure::text as sig, n.nspname as s from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'found_it' or (n.nspname = 'public' and p.proname like 'found\_it\_%') loop
+    execute format('revoke all on function %s from public, anon, authenticated', r.sig);
+    if r.s = 'public' then execute format('grant execute on function %s to authenticated', r.sig); end if;
+  end loop;
+end $$;
