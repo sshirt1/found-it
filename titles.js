@@ -18,13 +18,13 @@ export function closeReader() { frame?.remove(); frame = ready = wait = null; } 
 function open(step, set) {
   return ready ||= (async () => {
     let got = 0; const files = Promise.all(SETS[set].map((p) => file(p, (n) => { got += n; step({ mb: got / 1e6 }); }))); files.catch(() => {});
-    frame = document.createElement('iframe'); frame.setAttribute('sandbox', 'allow-scripts'); frame.hidden = true; frame.src = new URL('./reader.html?v=2', import.meta.url).href; const up = answer('loaded', 60000); document.body.append(frame); await up;
+    frame = document.createElement('iframe'); frame.setAttribute('sandbox', 'allow-scripts'); frame.hidden = true; frame.src = new URL('./reader.html?v=3', import.meta.url).href; const up = answer('loaded', 60000); document.body.append(frame); await up;
     const [detection, recognition, charactersDictionary] = await files; const ok = answer('ready', 90000); frame.contentWindow.postMessage({ models: { detection, recognition, charactersDictionary } }, '*', [detection, recognition, charactersDictionary]); await ok;
   })().catch((e) => { closeReader(); throw e; });
 }
 // photo: an ImageBitmap or canvas. step({ mb }) while downloading, step({ reading }) after. → [{ text, main }]
 export async function readTitles(photo, step = () => {}, set = 'tiny') {
-  await open(step, set); step({ reading: true }); const b = await createImageBitmap(photo), got = answer('words', 120000); frame.contentWindow.postMessage({ photo: b }, '*', [b]); const words = await got; readTitles.raw = words; return titles(words);
+  await open(step, set); step({ reading: true }); const b = await createImageBitmap(photo), got = answer('words', 240000); frame.contentWindow.postMessage({ photo: b }, '*', [b]); const words = await got; readTitles.raw = words; return titles(words);
 }
 // Words → titles: words in a row on one box, or down one spine, belong together. Big letters are most likely the title; small print is offered but not picked.
 export function titles(words) {

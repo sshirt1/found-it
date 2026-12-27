@@ -116,6 +116,29 @@ set t.uid = '00000000-0000-0000-0000-000000000005';
 do $$ declare a jsonb; c text := (select v from t where k='code'); begin
   assert public.found_it_join(c, 'pat')->>'error' = 'same name'; assert public.found_it_all() is null;
   a := public.found_it_join(c, 'pat', true); assert (a->'family'->>'mine')::boolean and jsonb_array_length(a->'members') = 1; perform public.found_it_manage('delete'); end $$;
+-- photo maps, books and games
+set t.uid = '00000000-0000-0000-0000-000000000004'; reset role; delete from found_it.tries; set role authenticated;
+do $$ declare a jsonb; f text; m text; m2 text; pl uuid; q jsonb := '[[0.1,0.1],[0.3,0.1],[0.3,0.5],[0.1,0.55555]]'; ph text := '33333333-3333-3333-3333-333333333333.jpg'; begin
+  a := public.found_it_create('Maps', 'Kim'); f := a->'family'->>'id'; perform public.found_it_house('rooms', '', '["Kitchen"]');
+  insert into storage.objects (bucket_id, name, metadata) values ('found-it', f || '/' || ph, '{"size":1000}');
+  m := public.found_it_map('save', 'Kitchen', jsonb_build_object('name', 'Sink', 'photo', ph, 'thumb', '', 'w', 1200, 'h', 900, 'marks', jsonb_build_array(jsonb_build_object('s', 'Cabinet 1', 'k', 'cabinet', 'q', q, 'in', 3), jsonb_build_object('s', 'Cabinet 2', 'k', 'cabinet', 'q', q))));
+  pl := public.found_it_place(null, 'Kitchen', 'Cabinet 1, top shelf'); perform public.found_it_add_more(pl, '[{"name":"Mugs"},{"name":"Big Trouble","kind":"book","info":{"by":"Dave Barry","cover":"123","evil":1}}]');
+  a := public.found_it_all(); assert a->'family'->'rooms'->0->'maps'->0->'marks'->0->>'in' = '3' and (a->'family'->'rooms'->0->'maps'->0->'marks'->0->'q'->3->>1) = '0.5556';
+  assert (select i->'info' from jsonb_array_elements(a->'items') i where i->>'name' = 'Big Trouble') = '{"by":"Dave Barry","cover":123}' and (select i->>'kind' from jsonb_array_elements(a->'items') i where i->>'name' = 'Mugs') = '';
+  -- swapping two names takes their things along, and a map's photo can't be tidied away by an old page
+  perform public.found_it_place(null, 'Kitchen', 'Cabinet 2');
+  assert public.found_it_map('save', 'kitchen', jsonb_build_object('id', m, 'name', 'Sink', 'photo', ph, 'w', 1200, 'h', 900, 'marks', jsonb_build_array(jsonb_build_object('s', 'Cabinet 2', 'k', 'cabinet', 'q', q, 'in', 3), jsonb_build_object('s', 'Dairy', 'k', 'cabinet', 'q', q)), 'moves', '[["Cabinet 1","Cabinet 2"],["Cabinet 2","Dairy"]]'::jsonb)) = m;
+  a := public.found_it_all(); assert (select string_agg(p->>'spot', '|' order by p->>'spot') from jsonb_array_elements(a->'places') p) = 'Cabinet 2, top shelf|Dairy';
+  assert not public.found_it_photo_free(f || '/' || ph); delete from storage.objects where bucket_id = 'found-it'; assert (select count(*) from storage.objects) = 1;
+  perform public.found_it_map('inside', 'Kitchen', '{"s":"cabinet 2","in":2,"moves":[["Cabinet 2, top shelf","Cabinet 2, bottom shelf"]]}'); a := public.found_it_all(); assert a->'family'->'rooms'->0->'maps'->0->'marks'->0->>'in' = '2' and exists (select 1 from jsonb_array_elements(a->'places') p where p->>'spot' = 'Cabinet 2, bottom shelf');
+  perform public.found_it_kind(array(select i->>'id' from jsonb_array_elements(a->'items') i), 'game'); a := public.found_it_all(); assert not exists (select 1 from jsonb_array_elements(a->'items') i where i->>'kind' <> 'game');
+  perform public.found_it_item_info((a->'items'->0->>'id')::uuid, 'book', '{"by":"Me","seen":true}');
+  perform pg_temp.fails(format($q$ select public.found_it_map('save', 'Kitchen', '{"photo":"%s","w":1,"h":1,"marks":[{"s":"A","k":"shelf","q":[[0,0],[1,0],[1,1],[0,1]]},{"s":"a","k":"shelf","q":[[0,0],[1,0],[1,1],[0,1]]}]}') $q$, ph), 'same name');
+  perform pg_temp.fails($q$ select public.found_it_map('save', 'Kitchen', '{"photo":"x","marks":[]}') $q$, 'bad map'); perform pg_temp.fails(format($q$ select public.found_it_map('save', 'Kitchen', '{"photo":"%s","w":1,"h":1,"marks":[{"s":"A","k":"shelf","q":[[0,0]]}]}') $q$, ph), 'bad map');
+  m2 := public.found_it_map('save', 'Den', jsonb_build_object('name', '', 'photo', ph, 'w', 1, 'h', 1, 'marks', '[]'::jsonb)); perform public.found_it_map('delete', 'Den', jsonb_build_object('id', m2)); a := public.found_it_all(); assert (select r->'maps' from jsonb_array_elements(a->'family'->'rooms') r where r->>'name' = 'Den') = '[]';
+end $$;
+set t.uid = '00000000-0000-0000-0000-000000000002'; do $$ begin assert not public.found_it_photo_free((select name from storage.objects limit 1)) or (select count(*) from storage.objects) = 0; end $$;
+set t.uid = '00000000-0000-0000-0000-000000000004'; do $$ begin perform public.found_it_map('clear', '', '{}'); delete from storage.objects where bucket_id = 'found-it'; assert (select count(*) from storage.objects) = 0; perform public.found_it_manage('delete'); end $$;
 -- full
 reset role; insert into storage.objects (bucket_id, name, metadata) values ('photos', 'big', '{"size":700000000}'); set role authenticated;
 set t.uid = '00000000-0000-0000-0000-000000000002';

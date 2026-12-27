@@ -48,7 +48,12 @@ create index if not exists items_place on found_it.items (place_id);
 -- who has something that was lent out, and since when
 alter table found_it.items add column if not exists lent_to text not null default '';
 alter table found_it.items add column if not exists lent_at timestamptz;
+-- 'book', 'game' or nothing; info: {"by": "Dave Barry", "cover": 123 (Open Library's number for the cover), "seen": true (looked up already)}
+alter table found_it.items add column if not exists kind text not null default '';
+alter table found_it.items add column if not exists info jsonb not null default '{}';
 -- the house, room by room: {"closet": {"name": "Closet", "done": false, "furn": [{"name": "Left bookshelf", "kind": "shelf", "count": 5, "first": "top"}]}}
+-- "maps" in a room are photos of it with the shelves, cabinets and bins marked where they really are:
+-- [{"id", "name": "Above the sink", "photo", "thumb", "w", "h", "marks": [{"s": "Cabinet 3" (the spot of its place), "k": "cabinet", "q": [[x, y] × 4, parts of 1], "in": 3 (shelves inside)}]}]
 alter table found_it.families add column if not exists rooms jsonb not null default '{}';
 -- the floors, top one first; a room has "floor", and a closet has "in" (the room it belongs to)
 alter table found_it.families add column if not exists floors jsonb not null default '[]';
@@ -103,7 +108,7 @@ begin
     'me', found_it.my_name(),
     'members', (select coalesce(jsonb_agg(jsonb_build_object('id', m.user_id, 'name', m.name, 'owner', m.user_id = x.owner, 'me', m.user_id = auth.uid()) order by m.joined_at), '[]') from found_it.members m where m.family_id = f),
     'places', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'room', p.room, 'spot', p.spot, 'photo', p.photo, 'thumb', p.thumb, 'at', p.updated_at) order by lower(p.room), lower(p.spot)), '[]') from found_it.places p where p.family_id = f),
-    'items', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'place', i.place_id, 'name', i.name, 'note', i.note, 'by', i.by_name, 'at', i.updated_at, 'lent', i.lent_to, 'lentAt', i.lent_at) order by lower(i.name)), '[]') from found_it.items i where i.family_id = f),
+    'items', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'place', i.place_id, 'name', i.name, 'note', i.note, 'by', i.by_name, 'at', i.updated_at, 'lent', i.lent_to, 'lentAt', i.lent_at, 'kind', i.kind, 'info', i.info) order by lower(i.name)), '[]') from found_it.items i where i.family_id = f),
     'photoLimit', found_it.lim('photos')) into r
   from found_it.families x where x.id = f;
   return r;
@@ -323,6 +328,76 @@ begin
   update found_it.families set rooms = h, floors = fl where id = f;
 end $$;
 
+-- Several things for one place at once, with what they are: [{"name", "note", "kind", "info"}]
+create or replace function found_it.info(i jsonb) returns jsonb language sql immutable as $$
+  select jsonb_strip_nulls(jsonb_build_object('by', nullif(found_it.clean(i->>'by', 120), ''), 'cover', case when i->>'cover' ~ '^[1-9][0-9]{0,11}$' then (i->>'cover')::bigint end, 'seen', case when i->>'seen' = 'true' then true end))
+$$;
+create or replace function public.found_it_add_more(p_place uuid, p_items jsonb) returns int language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need(); n int;
+begin
+  if not exists (select 1 from found_it.places where id = p_place and family_id = f) then raise exception 'not found'; end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) > 200 or exists (select 1 from jsonb_array_elements(p_items) x where coalesce(x->>'kind', '') not in ('', 'book', 'game')) then raise exception 'bad list'; end if;
+  if (select count(*) from found_it.items where family_id = f) + jsonb_array_length(p_items) > found_it.lim('items') then raise exception 'too many things'; end if;
+  insert into found_it.items (family_id, place_id, name, note, by_name, kind, info)
+    select f, p_place, found_it.clean(x->>'name', 80), found_it.clean(x->>'note', 200), found_it.my_name(), coalesce(x->>'kind', ''), found_it.info(x->'info') from jsonb_array_elements(p_items) x where found_it.clean(x->>'name', 80) <> '';
+  get diagnostics n = row_count; return n;
+end $$;
+-- What one thing is: a book, a game or neither, and its details. When it was put away stays the same.
+create or replace function public.found_it_item_info(p_id uuid, p_kind text, p_info jsonb) returns void language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need();
+begin
+  if coalesce(p_kind, '') not in ('', 'book', 'game') then raise exception 'bad list'; end if;
+  update found_it.items set kind = coalesce(p_kind, ''), info = found_it.info(p_info) where id = p_id and family_id = f; if not found then raise exception 'not found'; end if;
+end $$;
+-- "These are all books": several things at once
+create or replace function public.found_it_kind(p_ids text[], p_kind text) returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if coalesce(p_kind, '') not in ('', 'book', 'game') then raise exception 'bad list'; end if;
+  update found_it.items set kind = coalesce(p_kind, ''), info = '{}' where family_id = found_it.need() and id::text = any(p_ids) and kind <> coalesce(p_kind, '');
+end $$;
+
+-- ---- photo maps ----
+-- Places get new spots: [["Cabinet 1", "Dairy cabinet"], …]; whatever is inside one ("Cabinet 1, top shelf") goes along. Two places that end up the same are put together.
+create or replace function found_it.move_spots(f uuid, k text, moves jsonb) returns void language plpgsql security definer set search_path = '' as $$
+declare r jsonb;
+begin
+  update found_it.places p set spot = left(q.now, 90) from (select a.id, coalesce(
+      (select found_it.clean(m->>1, 90) from jsonb_array_elements(moves) m where lower(m->>0) = lower(a.spot) limit 1),
+      (select found_it.clean(m->>1, 90) || substr(a.spot, length(m->>0) + 1) from jsonb_array_elements(moves) m where left(lower(a.spot), length(m->>0) + 2) = lower(m->>0) || ', ' order by length(m->>0) desc limit 1)) as now
+    from found_it.places a where a.family_id = f and lower(a.room) = k) q where q.id = p.id and q.now is not null and q.now <> '' and q.now <> p.spot;
+  for r in select jsonb_agg(id order by (photo is null), id) from found_it.places where family_id = f and lower(room) = k group by lower(spot) having count(*) > 1 loop
+    update found_it.items set place_id = (r->>0)::uuid where place_id in (select v::uuid from jsonb_array_elements_text(r) v); delete from found_it.places where id in (select v::uuid from jsonb_array_elements_text(r) v) and id <> (r->>0)::uuid;
+  end loop;
+end $$;
+-- p_do: 'save' (a new one, or the one with p_arg.id), 'delete', 'inside' (p_arg: s, in, moves: how many shelves a cabinet has inside, in every photo of it), 'clear' (every map of the family, before everything is deleted)
+create or replace function public.found_it_map(p_do text, p_room text, p_arg jsonb) returns text language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need(); h jsonb; k text := lower(found_it.clean(p_room, 40)); one jsonb; list jsonb; marks jsonb; id text := p_arg->>'id'; mp jsonb;
+begin
+  select rooms into h from found_it.families x where x.id = f for update;
+  if p_do = 'clear' then update found_it.families x set rooms = (select coalesce(jsonb_object_agg(e.key, e.value - 'maps'), '{}') from jsonb_each(h) e) where x.id = f; return ''; end if;
+  if k = '' then raise exception 'bad room'; end if;
+  one := coalesce(h->k, jsonb_build_object('name', found_it.clean(p_room, 40), 'done', false)); list := coalesce(one->'maps', '[]');
+  if p_do = 'delete' then
+    select coalesce(jsonb_agg(v order by i), '[]') into list from jsonb_array_elements(list) with ordinality e(v, i) where v->>'id' <> id;
+  elsif p_do = 'inside' then
+    select coalesce(jsonb_agg(v || jsonb_build_object('marks', (select coalesce(jsonb_agg(case when lower(m->>'s') = lower(p_arg->>'s') then m || jsonb_build_object('in', least(12, greatest(0, (p_arg->>'in')::int))) else m end order by j), '[]') from jsonb_array_elements(v->'marks') with ordinality z(m, j))) order by i), '[]') into list from jsonb_array_elements(list) with ordinality e(v, i);
+    perform found_it.move_spots(f, k, coalesce(p_arg->'moves', '[]'));
+  elsif p_do = 'save' then
+    if jsonb_typeof(p_arg->'marks') <> 'array' or jsonb_array_length(p_arg->'marks') > 90 or coalesce(p_arg->>'photo', '') !~ '^[0-9a-f-]{36}\.jpg$' or coalesce(length(p_arg->>'thumb'), 0) > 12000 or coalesce(p_arg->>'thumb', '') !~ '^(data:image/jpeg;base64,[A-Za-z0-9+/=]+)?$' then raise exception 'bad map'; end if;
+    select coalesce(jsonb_agg(jsonb_build_object('s', found_it.clean(m->>'s', 90), 'k', m->>'k', 'q', (select jsonb_agg(jsonb_build_array(round(least(1, greatest(0, (p->>0)::numeric)), 4), round(least(1, greatest(0, (p->>1)::numeric)), 4)) order by pi) from jsonb_array_elements(m->'q') with ordinality t(p, pi) where pi <= 4))
+        || case when (m->>'in')::int > 0 then jsonb_build_object('in', least(12, (m->>'in')::int)) else '{}' end order by i), '[]') into marks from jsonb_array_elements(p_arg->'marks') with ordinality e(m, i);
+    if exists (select 1 from jsonb_array_elements(marks) m where m->>'s' = '' or jsonb_array_length(m->'q') <> 4 or coalesce(m->>'k', '') not in ('shelf', 'drawer', 'bin', 'box', 'basket', 'cubby', 'hook', 'section', 'rod', 'cabinet', 'spot')) then raise exception 'bad map'; end if;
+    if (select count(*) from jsonb_array_elements(marks)) <> (select count(distinct lower(m->>'s')) from jsonb_array_elements(marks) m) then raise exception 'same name'; end if;
+    mp := jsonb_build_object('id', coalesce(id, gen_random_uuid()::text), 'name', found_it.clean(p_arg->>'name', 40), 'photo', p_arg->>'photo', 'thumb', coalesce(p_arg->>'thumb', ''), 'w', least(9000, greatest(1, (p_arg->>'w')::int)), 'h', least(9000, greatest(1, (p_arg->>'h')::int)), 'marks', marks);
+    if exists (select 1 from jsonb_array_elements(list) v where v->>'id' = id) then select jsonb_agg(case when v->>'id' = id then mp else v end order by i) into list from jsonb_array_elements(list) with ordinality e(v, i);
+    elsif id is not null then raise exception 'not found';
+    elsif jsonb_array_length(list) >= 12 then raise exception 'too many maps';
+    else list := list || jsonb_build_array(mp); end if; id := mp->>'id';
+    perform found_it.move_spots(f, k, coalesce(p_arg->'moves', '[]'));
+  else raise exception 'bad map'; end if;
+  update found_it.families x set rooms = h || jsonb_build_object(k, one || jsonb_build_object('maps', list)) where x.id = f; return id;
+end $$;
+
 -- ---- photos ----
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
   values ('found-it', 'found-it', false, 400000, array['image/jpeg'])
@@ -341,16 +416,20 @@ end $$;
 create or replace function public.found_it_room() returns text language plpgsql stable security definer set search_path = '' as $$
 declare f uuid := found_it.need();
 begin
-  if (select count(*) from found_it.places where family_id = f and photo is not null) >= found_it.lim('photos') then return 'family'; end if;
+  if (select count(*) from storage.objects where bucket_id = 'found-it' and name like f::text || '/%') >= found_it.lim('photos') then return 'family'; end if;
   if (select coalesce(sum((metadata ->> 'size')::bigint), 0) from storage.objects) >= found_it.lim('all_photos_bytes') then return 'all'; end if;
   return 'ok';
 end $$;
+-- A photo that's still a map can't be deleted: an older copy of the page doesn't know about maps, and would tidy it away.
+create or replace function public.found_it_photo_free(p_name text) returns boolean language sql stable security definer set search_path = '' as $$
+  select public.found_it_photo_ok(p_name) and not exists (select 1 from found_it.families x, jsonb_each(x.rooms) e, jsonb_array_elements(coalesce(e.value->'maps', '[]')) m where x.id = found_it.my_family() and m->>'photo' = split_part(p_name, '/', 2))
+$$;
 drop policy if exists "found-it read" on storage.objects;
 drop policy if exists "found-it add" on storage.objects;
 drop policy if exists "found-it delete" on storage.objects;
 create policy "found-it read" on storage.objects for select to authenticated using (bucket_id = 'found-it' and public.found_it_photo_ok(name));
 create policy "found-it add" on storage.objects for insert to authenticated with check (bucket_id = 'found-it' and public.found_it_photo_ok(name, true));
-create policy "found-it delete" on storage.objects for delete to authenticated using (bucket_id = 'found-it' and public.found_it_photo_ok(name));
+create policy "found-it delete" on storage.objects for delete to authenticated using (bucket_id = 'found-it' and public.found_it_photo_free(name));
 
 -- ---- who may call what ----
 do $$ declare r record; begin

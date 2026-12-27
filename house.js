@@ -9,7 +9,7 @@ export const KINDS = { shelf: ['shelf', 'shelves'], drawer: ['drawer', 'drawers'
 export const kindOf = (w) => { const x = flat(w); return Object.keys(KINDS).find((k) => KINDS[k].includes(x)) || ({ cupboard: 'cabinet', cupboards: 'cabinet', tote: 'bin', totes: 'bin', tub: 'bin', tubs: 'bin', container: 'bin', containers: 'bin', crate: 'box', crates: 'box', cubbyhole: 'cubby', cubbyholes: 'cubby', compartment: 'section', compartments: 'section', level: 'shelf', levels: 'shelf', row: 'shelf', rows: 'shelf', rod: 'rod', rods: 'rod', hanging: 'rod', tier: 'shelf', tiers: 'shelf', doors: 'section' }[x]) || ''; };
 const across = (p) => ['left', 'right'].includes(p.first);
 // The names of its parts, number 1 first. Some have two kinds, one above the other: shelves, then drawers under them.
-export const parts = (p) => (p?.lay?.length ? [...cellsOf(p.lay).map((c) => c.name), ...cellsOf(p.lay).flatMap((c) => shelvesIn(c).map((x) => `${c.name}, ${low(x)}`))] : [...some(p), ...(p?.kind2 && p.kind2 !== p.kind ? some({ kind: p.kind2, count: p.count2, first: across(p) ? 'top' : p.first }) : [])]);
+export const parts = (p) => (p?.names ? p.names : p?.lay?.length ? [...cellsOf(p.lay).map((c) => c.name), ...cellsOf(p.lay).flatMap((c) => shelvesIn(c).map((x) => `${c.name}, ${low(x)}`))] : [...some(p), ...(p?.kind2 && p.kind2 !== p.kind ? some({ kind: p.kind2, count: p.count2, first: across(p) ? 'top' : p.first }) : [])]);
 function some(p) {
   const n = Math.min(30, Math.max(0, +p?.count || 0)), k = KINDS[p?.kind] ? p.kind : ''; if (!n || !k) return [];
   const noun = KINDS[k][0]; if (n === 1) return [cap(noun)]; if (n > 3 || ['bin', 'box', 'basket', 'hook', 'cabinet'].includes(k)) return Array.from({ length: n }, (_, i) => `${cap(noun)} ${i + 1}`);
@@ -63,6 +63,7 @@ const TH = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh
 export const num = (w) => (/^\d{1,2}$/.test(w) ? +w : NUM[w] || 0);
 // Which part somebody means: "drawer two", "second shelf", "bottom", "2". Gives its name, or '' when it can't be one of these.
 export function partOf(p, said) {
+  if (p.names) return namedPart(p, said);
   if (p.lay?.length) return layPart(p, said);
   if (p.kind2 && p.kind2 !== p.kind && flat(said).split(' ').some((w) => kindOf(w) === p.kind2)) return partOf({ kind: p.kind2, count: p.count2, first: across(p) ? 'top' : p.first }, said); p = { ...p, kind2: '' };
   const names = parts(p), n = names.length, w = flat(said).split(' ').filter(Boolean); if (!n || !w.length) return '';
@@ -112,9 +113,36 @@ export function readHouse(text, rooms = [], room = '') {
 
 // ---- the picture ---- the parts as you'd see them from the front: rows of part numbers, top row first
 export function rows(p) {
+  if (p.names) return { main: p.names.map((_, i) => [i]), more: [] };
   const n = some(p).length, side = across(p), c = Math.max(1, Math.min(n || 1, +p.cols || (side ? Math.min(n, 4) : 1))), out = [];
   for (let i = 0; i < n; i += c) { const row = Array.from({ length: Math.min(c, n - i) }, (_, j) => i + j); if (p.first === 'right') row.reverse(); out.push(row); } if (p.first === 'bottom') out.reverse();
   const m = p.kind2 && p.kind2 !== p.kind ? some({ kind: p.kind2, count: p.count2, first: 'top' }).length : 0; const low2 = Array.from({ length: m }, (_, i) => [n + i]); return { main: out, more: p.first === 'bottom' ? low2.reverse() : low2 };
 }
 // A closet's own name inside its room: "Kids' room closet" in "Kids' room" is "Closet"
 export const shortName = (x) => (x.in && x.name.toLowerCase().startsWith(x.in.toLowerCase() + ' ') ? cap(x.name.slice(x.in.length + 1)) : x.name);
+
+// ---- photo maps ---- a room's photos with its shelves, cabinets and bins marked on them. Each mark is a spot: "Cabinet 3", or "Bookcase, shelf 2 left"
+export const marksOf = (rm) => (rm?.maps || []).flatMap((m) => m.marks.map((k) => ({ ...k, map: m })));
+// The mark a saved place is in, and what's left of its words: "Cabinet 3, top shelf" → Cabinet 3 and "top shelf"
+export function markAt(rm, spot) { const s = String(spot || '').toLowerCase(), all = marksOf(rm); const m = all.find((k) => k.s.toLowerCase() === s) || all.filter((k) => s.startsWith(k.s.toLowerCase() + ',')).sort((a, b) => b.s.length - a.s.length)[0]; return m ? { ...m, rest: spot.slice(m.s.length).replace(/^,\s*/, '') } : null; }
+// What's marked on the photos, as furniture, so it can be said out loud and picked like any other piece
+export function mapFurniture(rm) {
+  const has = new Set((rm?.furn || []).map((f) => f.name.toLowerCase())), by = new Map();
+  for (const k of marksOf(rm)) { const [a, ...b] = k.s.split(', '), key = a.toLowerCase(); if (has.has(key)) continue; const g = by.get(key) || by.set(key, { name: a, kinds: [], subs: new Map(), in: 0 }).get(key); if (b.length) { g.subs.set(b.join(', ').toLowerCase(), cap(b.join(', '))); g.kinds.push(k.k); } else g.in = Math.max(g.in, k.in || 0); }
+  return [...by.values()].map((g) => { const base = { name: g.name, kind: g.in ? 'shelf' : '', count: g.in, first: 'top', wall: '', up: false, map: true }; if (!g.subs.size) return base; const names = [...g.subs.values()], lay = layOf(names); return lay ? { ...base, kind: '', count: 0, lay } : { ...base, kind: KINDS[g.kinds[0]] ? g.kinds[0] : 'shelf', count: names.length, names }; });
+}
+// "Shelf 1 left", "Shelf 1 right", "Shelf 2" → the bookcase that has exactly those, or null
+export function layOf(names) {
+  for (const k of ['shelf', 'drawer', 'bin', 'cabinet', 'box', 'cubby']) {
+    const n = names.length, tries = [[{ k, n, x: k === 'cabinet' || k === 'bin', h: n }]], noun = cap(KINDS[k][0]), levels = new Map(); for (const x of names) { const lv = x.replace(/ (left|middle|right|spot \d+)$/i, ''); levels.set(lv, (levels.get(lv) || 0) + 1); }
+    if (levels.size > 1 && levels.size < n) tries.push(some({ kind: k, count: levels.size, first: 'top' }).map((lv) => ({ k, n: levels.get(lv) || 1, x: (levels.get(lv) || 1) > 1, h: 1 }))); if ([...names].every((x) => !x.startsWith(noun) && !x.toLowerCase().includes(KINDS[k][0]))) continue;
+    for (const s of tries) { const lay = [{ w: 1, s }], got = cellsOf(lay).map((c) => c.name.toLowerCase()); if (got.length === n && names.every((x) => got.includes(x.toLowerCase()))) return lay; }
+  } return null;
+}
+const OFTEN = new Set(['the', 'a', 'an', 'on', 'in', 'of', 'at', 'number', 'side', 'my', 'one']), same = (w) => String(TH.indexOf(w) > 0 ? TH.indexOf(w) : num(w) || +(/^(\d{1,2})(?:st|nd|rd|th)$/.exec(w)?.[1] || 0) || (KINDS[kindOf(w)] ? kindOf(w) : w));
+function namedPart(p, said) { // names somebody made up: every word they said has to be in one, and in only one
+  const w = flat(said).split(' ').filter((x) => x && (!OFTEN.has(x) || x === 'one')).map(same), t = p.names.map((n) => [n, flat(n).split(' ').map(same)]); if (!w.length) return ''; const all = t.find(([n]) => flat(n) === flat(said)); if (all) return all[0];
+  const hit = t.filter(([, x]) => w.every((y) => x.includes(y))); return hit.length === 1 ? hit[0][0] : hit.find(([, x]) => x.length === w.length)?.[0] || '';
+}
+// A free name like "Cabinet 4": the next number nobody uses
+export function nextName(noun, taken) { const s = new Set([...taken].map((x) => x.toLowerCase())); for (let i = 1; ; i++) if (!s.has(`${noun} ${i}`.toLowerCase())) return `${cap(noun)} ${i}`; }

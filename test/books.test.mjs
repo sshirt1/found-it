@@ -1,0 +1,14 @@
+import assert from 'node:assert'; import { alike, gameLike, tidy, titleish, pickBook, sortTitles } from '../books.js';
+for (const [r, g] of [['Rack-0', 'Rack-O'], ['Tshirt', 'The T-Shirt Game'], ['Anomia', 'Anomia'], ['PANDEMIC', 'Pandemic'], ['Pass word', 'Password'], ['Concept', 'Concept'], ['Qwirk1e', 'Qwirkle'], ['Scatergories', 'Scattergories'], ['THINK N SYNC', "Think 'n Sync"], ['the game of Scattergories', 'Scattergories']]) assert.equal(gameLike(r)?.name, g, r);
+for (const r of ['Party', 'imoe', 'Thin', 'Edition', 'Dave Barry', 'Insane City', 'Crown', 'Life']) assert.equal(gameLike(r), null, r);
+assert.equal(tidy('DA v e BARRY'), 'Dave Barry'); assert.equal(tidy('imoe通'), 'Imoe'); assert.equal(tidy("Jav e Barry INSAN E CITY 北調").includes('北'), false); assert.equal(tidy('A Wrinkle in Time'), 'A Wrinkle in Time'); assert.equal(tidy('I SPY'), 'I Spy');
+for (const s of ['Life', 'Crown', 'Tas', 'Vitz', 'Vell', 'New York Times', 'Edition']) assert.equal(titleish(s), false, s); assert.ok(titleish('Turns 40 Again'));
+// the scraps a real shelf gave, against an author's books
+const by = 'Sam Hill', B = ['Sam Hill Turns Sixty', 'Sam Hill Is Not Making Lunch', 'Sam Hill Is from Venus and Pluto', 'Angry Town', "Sam Hill's Worst Habits", 'Sam Hill Does Peru', 'Boats Are My Boat'].map((name) => ({ name, by, cover: 5, n: 10 }));
+for (const [r, b] of [['ill Turns Sixty', 0], ['Sam Hil L I S N T Mak I N G Lun C H', 1], ['SAM HILL VENUS PlutO', 2], ['Jam Hill ANGR Y TOWN', 3], ["Sam Hill' Sworst Habits", 4]]) { const p = pickBook(tidy(r), B); assert.equal(p.name, B[b].name, `${r} → ${tidy(r)} → ${p.name} ${p.score}`); assert.ok(p.score > 0.68, `${r} ${p.score}`); }
+for (const r of ['Crown', 'Vell', 'Life', 'Sam Hill']) { const p = pickBook(r, B); assert.ok(p.score < 0.74, `${r} ${p.name} ${p.score}`); }
+globalThis.fetch = async (u) => { const q = new URL(u).searchParams, docs = B.filter((b) => q.get('author') || q.get('q').toLowerCase().split(' ').every((w) => (b.name + ' ' + by).toLowerCase().includes(w))).map((b) => ({ title: b.name, author_name: [by], cover_i: 5, edition_count: 2 })); return { ok: true, json: async () => ({ docs }) }; };
+const t = await sortTitles(['Crown', 'ill Turns Sixty', 'SAM HILL', 'Sam Hill Does Peru', 'Sam Hil L I S N T Mak I N G Lun C H', 'Vell', 'Jam Hill ANGR Y TOWN 北調'].map((text) => ({ text, main: true })), { kind: 'book' });
+assert.deepEqual(t.filter((x) => x.tick).map((x) => x.name).sort(), ['Angry Town', 'Sam Hill Does Peru', 'Sam Hill Is Not Making Lunch', 'Sam Hill Turns Sixty']);
+const g = await sortTitles(['Party', 'Witsc', 'Pandemic', 'Rack-0', 'imoe通'].map((text) => ({ text, main: true })), { kind: 'game' }); assert.deepEqual(g.filter((x) => x.tick).map((x) => x.name), ['Pandemic', 'Rack-O']);
+console.log('books ok');

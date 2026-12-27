@@ -25,7 +25,7 @@ export function searchItems(D, q) {
   const rank = (list, f) => list.map((x) => [f(x), x]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).map(([, x]) => x);
   return {
     // the name counts most; the note and the place's name help too ("skates garage")
-    items: rank(D.items, (i) => { const p = placeOf.get(i.place), n = norm(i.name).split(' '), all = [...n, ...norm(i.note).split(' '), ...norm(p?.room + ' ' + p?.spot).split(' ')]; const own = [...n, ...norm(i.note).split(' ')]; if (!words.some((w) => score([w], own))) return 0; return score(words, n) * 3 || score(words, all); }),
+    items: rank(D.items, (i) => { const p = placeOf.get(i.place), n = norm(i.name).split(' '), who = norm(i.info?.by).split(' '), all = [...n, ...who, ...norm(i.note).split(' '), ...norm(p?.room + ' ' + p?.spot).split(' ')]; const own = [...n, ...who, ...norm(i.note).split(' ')]; if (!words.some((w) => score([w], own))) return 0; return score(words, n) * 3 || score(words, all); }),
     places: rank(D.places, (p) => score(words, norm(p.room + ' ' + p.spot).split(' '))),
   };
 }

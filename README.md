@@ -20,3 +20,10 @@ Remember where things are at home: search "ice skates", see the shelf, tap for a
 - A bin's spot is its name, then its shelf ("Blue bin, left top shelf"): `holder()` tells them apart when a whole bin moves.
 - Tests: `node test/house.test.mjs`, `node test/list.test.mjs` (the speech sorter; add any sentence that came out wrong), `bash test/run.sh` (database, needs Postgres 16), `node test/search.test.mjs`.
 - After changing a file, raise the number in `CACHE` in `sw.js`.
+
+## Photo maps, books and games
+- **Photo maps** (`photomap.js`): each room can keep up to 12 photos (one shrunken copy each, about 200 to 340 KB, seen only by the family). Every mark is `{ s, k, q, in }`: the spot of its place ("Cabinet 3", "Bookcase, shelf 2 left"), what it is, four corners as parts of the photo, and how many shelves a cabinet has inside. They're saved in `families.rooms[room].maps` by `found_it_map`. A mark with the same name as a piece of furniture opens that piece. `mapFurniture()` in `house.js` turns marks into furniture, so they can be spoken and picked like any other. The same cabinet can be marked on several photos.
+- **Finding them** happens in a background worker (`look.js`): `findCase()` in `photo.js` looks at a bookcase many times with its corners nudged and takes what most looks agree on; `doors.js` finds cabinet doors and drawer fronts, all of them or the one that was tapped. Everything can be drawn, moved, split and named by hand.
+- **Books and games**: `items.kind` is `book`, `game` or empty, and `items.info` holds the author and Open Library's cover number. `books.js` checks titles: games against `games.js`, books at Open Library (only the title is sent, one question a second). `library.js` draws the two lists.
+- **Bring in a list** (`bring.js`, page `#bring`): a plain-text list with places, corners, books, games and things, made from a photo in any AI chat. `question()` writes the text to send along with the photo; `readBring()` reads the answer.
+- A map's photo can't be deleted from storage while the map uses it (`found_it_photo_free`), because an older copy of the page would tidy it away.

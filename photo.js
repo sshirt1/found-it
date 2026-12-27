@@ -141,7 +141,7 @@ export function findLayout(rgb, w, h, hint = '') {
     // divided in the same places all the way down: columns
     if (n.every((x) => x === n[0]) && div.every((d) => d.every((e, i) => Math.abs(e.c - div[0][i].c) < w * 0.05))) { const xs = [0, ...div[0].map((e) => e.c / w), 1]; return xs.slice(1).map((x, i) => ({ x: xs[i], w: x - xs[i], parts: n.map((_, j) => ({ h: H(j), kind: 'shelf', n: 1 })) })); }
     { const all = div.flat(); const stray = [0, n.length - 1].some((i) => n[i] === 1 && !n.some((x, k) => k !== i && x === 1)); if (!stray && best.strong > 0.4 && best.even > 0.7 && all.length >= 2 && all.every((d) => d.peak > 0.79)) findLayout.sure = best.score; }
-    return [{ x: 0, w: 1, parts: n.map((k, i) => ({ h: H(i), kind: 'shelf', n: k })) }];
+    return [{ x: 0, w: 1, parts: n.map((k, i) => ({ h: H(i), kind: 'shelf', n: k, cuts: div[i].map((e) => e.c / w) })) }];
   }
 }
 
@@ -211,4 +211,21 @@ export function findDoors(rgb, w, h, told = false) {
   findDoors.why = { board, busy: busy / n, top: top.err / h, bot: bot.err / h, even: win.lo / win.hi, weak: Math.min(...inner.map((z) => z.v)), tall, lines: xs.map((z) => `${Math.round(z.x / w * 100)}:${z.v.toFixed(2)}`).join(' ') };
   if (!sure && !told) return null; const q = told ? null : [[xAt(L, T(L.x)), T(L.x)], [xAt(Z, T(Z.x)), T(Z.x)], [xAt(Z, D(Z.x)), D(Z.x)], [xAt(L, D(L.x)), D(L.x)]].map(([x, y]) => [Math.min(1, Math.max(0, x / w)), Math.min(1, Math.max(0, y / h))]);
   return { q, ws: win.ws.map((x) => x / full), sure };
+}
+
+// Every shelf of a reading, as its own four corners in the photo
+export function cellsIn(r) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = r.q, ax = x1 - x2, bx = x3 - x2, sx = x0 - x1 + x2 - x3, ay = y1 - y2, by = y3 - y2, sy = y0 - y1 + y2 - y3, D = ax * by - bx * ay || 1e-9, g = (sx * by - bx * sy) / D, k = (ax * sy - sx * ay) / D;
+  const at = (u, v) => { const z = g * u + k * v + 1; return [((x1 - x0 + g * x1) * u + (x3 - x0 + k * x3) * v + x0) / z, ((y1 - y0 + g * y1) * u + (y3 - y0 + k * y3) * v + y0) / z].map((p) => Math.min(1, Math.max(0, p))); };
+  return r.cols.map((c) => { const all = c.parts.reduce((t, p) => t + p.h, 0) || 1; let v = 0; return c.parts.map((p) => { const a = v, b = v += p.h / all, xs = p.cuts?.length === p.n - 1 ? [0, ...p.cuts, 1] : Array.from({ length: p.n + 1 }, (_, i) => i / p.n); return { k: p.kind, n: p.n, h: p.h, cells: xs.slice(1).map((x, i) => { const l = c.x + c.w * xs[i], rr = c.x + c.w * x; return [at(l, a), at(rr, a), at(rr, b), at(l, b)]; }) }; }); });
+}
+// A bookcase in a photo, looked at many times with the corners nudged: each row is what most looks say it is. q: the corners somebody marked, or null.
+// → { rows: [{ k, cells }] } from the top, or null. A generator, so it can be stopped.
+export function* findCase(d, W, H, q = null, hint = 'shelf', c = 4) {
+  const tries = [], seen = []; if (q) for (const [a, b, t] of [[0, 0, 0], [0.02, 0.02, 0.01], [0.04, 0.04, 0.02], [0.02, 0, 0], [0, 0.02, 0.02], [0.04, 0.02, 0], [0.02, 0.04, 0], [0.04, 0, 0.02], [0, 0.04, 0.02], [0.03, 0.03, 0], [0.01, 0.01, 0.03], [-0.02, -0.02, 0]]) { const w = q[1][0] - q[0][0], h = q[3][1] - q[0][1]; tries.push([[q[0][0] + a * w, q[0][1] + t * h], [q[1][0] - b * w, q[1][1] + t * h], [q[2][0] - b * w, q[2][1]], [q[3][0] + a * w, q[3][1]]].map((p) => p.map((v) => Math.min(1, Math.max(0, v))))); }
+  else for (const [l, r, t, b, tl, tr, s] of [[0.18, 0.1, 0.05, 0.03, 0, 0, 0], [0.1, 0.1, 0.08, 0.04, 0.03, 0.05, 0], [0.04, 0.04, 0.05, 0, 0, 0, 0], [0.1, 0.04, 0.03, 0, 0.03, 0.09, 0.04], [0.16, 0.16, 0.08, 0.04, 0, 0, 0], [0.1, 0.1, 0.03, 0, 0, 0, 0], [0.1, 0.04, 0.08, 0, 0.03, 0.09, 0], [0.04, 0.1, 0.03, 0, 0.09, 0.03, 0], [0.2, 0.14, 0.08, 0.07, 0, 0, 0], [0.1, 0.1, 0.08, 0, 0.03, 0.05, 0.04], [0.14, 0.08, 0.05, 0.04, 0, 0, 0], [0.1, 0.04, 0.03, 0.04, 0.03, 0.05, 0.04], [0.04, 0.04, 0.08, 0.04, 0.05, 0.05, 0], [0.04, 0.04, 0.03, 0.04, 0, 0, 0], [0.1, 0.1, 0.03, 0.04, 0.03, 0.03, 0], [0.1, 0.04, 0.08, 0.04, 0, 0.09, 0], [0.16, 0.1, 0.03, 0, 0.03, 0.05, 0.04], [0.06, 0.12, 0.06, 0.02, 0.03, 0.05, 0]]) tries.push([[l, t], [1 - r, t + s], [1 - r - tr, 1 - b], [l + tl, 1 - b]]);
+  for (const x of tries) { const r = readCorners(d, W, H, x, hint, c); if (r.sure) seen.push(r); yield; if (seen.length >= 7) break; }
+  if (seen.length < (q ? 1 : 2)) return q ? { any: readCorners(d, W, H, q, hint, c) } : null;
+  const by = new Map(); for (const r of seen) { const n = r.cols[0].parts.length; by.set(n, [...(by.get(n) || []), r]); } const l = [...by.values()].sort((a, b) => b.length - a.length)[0]; if (!q && l.length < 2) return null; l.sort((a, b) => b.sure - a.sure);
+  return { rows: l[0].cols[0].parts.map((_, i) => { const ns = l.map((r) => r.cols[0].parts[i].n), often = [...new Set(ns)].sort((a, b) => ns.filter((x) => x === b).length - ns.filter((x) => x === a).length), top = ns.filter((x) => x === often[0]).length, mid = [...ns].sort((a, b) => a - b)[ns.length >> 1], n = often[1] && ns.filter((x) => x === often[1]).length === top ? mid : often[0]; return cellsIn(l.find((r) => r.cols[0].parts[i].n === n))[0][i]; }) };
 }
