@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>reader test</title><pre id="o">starting</pre><script type="module">
+import { readTitles, closeReader } from '../titles.js'; const o = document.getElementById('o'), P = new URLSearchParams(location.search), out = []; const img = new Image(); img.src = P.get('img') || 'shelf.jpg'; await img.decode();
+const c = document.createElement('canvas'), k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight)); c.width = img.naturalWidth * k; c.height = img.naturalHeight * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+for (const set of (P.get('set') || 'tiny,en,small').split(',')) { let mb = 0; const t = Date.now(); try { let t2 = 0; const r = await readTitles(c, (s) => { if (s.mb) mb = s.mb; if (s.reading) t2 = Date.now(); }, set); out.push(`${set} ${mb.toFixed(1)}MB ready ${t2 - t}ms read ${Date.now() - t2}ms`, 'MAIN ' + r.filter((x) => x.main).map((x) => x.text).join(' | '), 'small ' + r.filter((x) => !x.main).map((x) => x.text).join(' | ')); } catch (e) { out.push(set + ' ERROR ' + e.message); } closeReader(); o.textContent = out.join('\n'); } o.textContent += '\nDONE';
+</script>

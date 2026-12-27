@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Title reader</title>
+<!-- Reads words in a photo, on the device. Runs in a sandboxed frame: it's outside code, so it can't see the app, its storage or the family's things, and it may only fetch its own files. titles.js talks to it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; connect-src https://cdn.jsdelivr.net blob: data:; worker-src blob:; img-src blob: data:">
+<script type="importmap">{"imports":{"onnxruntime-web":"https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/ort.wasm.min.mjs","ppu-ocv/canvas-web":"https://cdn.jsdelivr.net/npm/ppu-ocv@4.0.1/index.canvas-web.js","ppu-paddle-ocr/web":"https://cdn.jsdelivr.net/npm/ppu-paddle-ocr@6.9.0/web/index.js"}}</script>
+<script type="module">
+let svc = null; const say = (m) => parent.postMessage({ reader: 1, ...m }, '*');
+try {
+  const [ort, { PaddleOcrService }] = await Promise.all([import('onnxruntime-web'), import('ppu-paddle-ocr/web')]); ort.env.wasm.numThreads = 1;
+  addEventListener('message', async (e) => {
+    if (e.source !== parent) return; const m = e.data;
+    try {
+      if (m.models) { svc = new PaddleOcrService({ model: m.models, session: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }, processing: { engine: 'canvas-native' } }); await svc.initialize(); say({ ready: 1 }); }
+      else if (m.photo) { const c = document.createElement('canvas'); c.width = m.photo.width; c.height = m.photo.height; c.getContext('2d', { willReadFrequently: true }).drawImage(m.photo, 0, 0); const r = await svc.recognize(c, { flatten: true, strategy: 'per-box', noCache: true, minimumConfidence: 0.4 }); say({ words: (r.results || []).map((x) => ({ t: x.text, c: x.confidence, x: x.box.x, y: x.box.y, w: x.box.width, h: x.box.height })) }); }
+    } catch (x) { say({ error: String(x?.message || x) }); }
+  });
+  say({ loaded: 1 });
+} catch (x) { say({ error: String(x?.message || x) }); }
+</script>
