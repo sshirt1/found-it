@@ -3,6 +3,7 @@ import { searchItems, searchLoose } from './search.js';
 import { qrSVG } from './qr.js';
 import { cap, low, the, KINDS, kindOf, parts, partHint, splitSpot, spotOf, copies, readHouse, rows, shortName, cellsOf, kindsOf, shelvesIn, cabinetOf } from './house.js';
 import { flatten, readCorners, readWhole } from './photo.js';
+import { readTitles, closeReader } from './titles.js';
 import { readList, joinHeard, matchPlace, spotName, spotOrder, holder, askFor } from './list.js';
 const URL_ = 'https://nktcagxllusndvldkdxn.supabase.co', KEY_ = 'sb_publishable_XGa9-FO-Ch7ZgxnfE4bEhQ_QFHvUxH1';
 const sb = window.supabase.createClient(URL_, KEY_, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'found-it-auth' } });
@@ -289,14 +290,34 @@ function shelfSheet(rm, spot, swing = true) {
       <div style="margin-top:10px">${things.map((i) => `<div class="tight"><button class="t" data-i="${i.id}">${esc(i.name)}${i.note ? `<span>${esc(i.note)}</span>` : ''}${lent(i)}</button></div>`).join('') || '<p class="hint">Nothing here yet.</p>'}</div>
       <form style="display:flex;gap:8px;margin-top:12px"><input class="f" id="put" maxlength="80" placeholder="Add something" aria-label="Add something" autocomplete="off" enterkeyhint="done"><button class="go" style="flex:none;min-height:54px;font-size:17px">Add</button></form>
       ${cab && !cab.in ? `<div class="cl" style="margin-top:12px"><span>Shelves inside it</span>${stepper('in', 0)}</div>` : ''}
+      <div class="row"><button class="alt" data-titles>Titles from a photo</button></div>
       <div class="row"><button class="alt" data-say>${ICON.mic} Say what's here</button>${p ? '<button class="alt" data-more>Photo, label, move</button>' : ''}</div><div class="row"><button class="alt" data-x>${cab?.in ? 'Back to the cabinet' : 'Close'}</button></div>`);
     d.onclose = null;
-    d.onclick = (e) => { const c = e.target.closest('button')?.dataset; if (!c) return; if (c.i) itemForm(D.items.find((i) => i.id === c.i)); else if ('x' in c) { if (cab?.in) cabinetSheet(rm, f.name, cab.name, false); else shut(); } else if (c.inc === 'in') setShelves(rm, f.name, cab.name, 1); else if ('more' in c) { shut(); goTo('place-' + p.id); } else if ('say' in c) talk(p?.id || null, rm, spot); };
+    d.onclick = (e) => { const c = e.target.closest('button')?.dataset; if (!c) return; if (c.i) itemForm(D.items.find((i) => i.id === c.i)); else if ('x' in c) { if (cab?.in) cabinetSheet(rm, f.name, cab.name, false); else shut(); } else if ('titles' in c) choose('lib').then((x) => { if (x) titleSheet(rm, spot, x); }); else if (c.inc === 'in') setShelves(rm, f.name, cab.name, 1); else if ('more' in c) { shut(); goTo('place-' + p.id); } else if ('say' in c) talk(p?.id || null, rm, spot); };
     d.querySelector('form').onsubmit = async (e) => { e.preventDefault(); const v = $('put').value.trim(); if (!v) return; if (await act(async () => { const id = await placeAt(rm, spot); await rpc('add', { p_place: id, p_names: [v] }); put('foundIt.last', id); }, 'Saved')) { render(); show(); $('put').focus(); } };
   };
   show();
 }
 
+// Book and game titles read from a photo of this shelf: look them over, then save them all at once
+async function titleSheet(rm, spot, f) {
+  const s = splitSpot(roomNamed(rm)?.furn, spot), name = [s.part || s.piece || spot, s.part ? s.piece : ''].filter(Boolean).join(', '); let off = false, url = '';
+  const d = dlg(`<h2>Reading the titles</h2><p class="hint">${esc(name)}</p><div class="looking" style="margin-top:12px"><img id="tp" alt=""><i></i></div><p class="hint" id="ts" style="margin-top:10px;text-align:center">One moment…</p><div class="row"><button class="alt" data-x>Cancel</button></div>`);
+  d.onclose = () => { off = true; closeReader(); if (url) URL.revokeObjectURL(url); d.onclose = null; }; d.onclick = (e) => { if (e.target.closest('[data-x]')) shut(); };
+  let got;
+  try {
+    url = URL.createObjectURL(f); const img = $('tp'); await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('photo')); img.src = url; }); const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+    got = await readTitles(c, (x) => { if (!off && $('ts')) $('ts').textContent = x.reading ? 'Reading…' : `Getting the reader ready, just this once (${x.mb.toFixed(0)} of 6 MB)`; });
+  } catch (e) { if (off) return; console.warn('titles', e.message); d.onclose = null; closeReader(); shelfSheet(rm, spot, false); toast(e.message === 'photo' ? 'That photo couldn\'t be opened. Try another one.' : navigator.onLine === false ? 'The reader needs a connection the first time.' : 'The titles couldn\'t be read this time. Try again, or say them.'); return; }
+  if (off) return; d.onclose = null; closeReader(); URL.revokeObjectURL(url);
+  const here = new Set((atSpot(rm, spot) ? inside(atSpot(rm, spot).id) : []).map((i) => i.name.toLowerCase())), row = (x) => `<div class="tt"><input type="checkbox" ${x.main && !here.has(x.text.toLowerCase()) ? 'checked' : ''} aria-label="Save ${esc(x.text)}"><input class="f" value="${esc(x.text)}" maxlength="80" aria-label="Title" autocomplete="off">${here.has(x.text.toLowerCase()) ? '<small>already here</small>' : ''}</div>`;
+  const big = got.filter((x) => x.main), small = got.filter((x) => !x.main);
+  dlg(got.length ? `<form><h2>${big.length ? `Found ${many(big.length, 'title')}` : 'Only small print here'}</h2><p class="hint">${esc(name)}. Untick anything that isn't a title, and fix any wrong letters.</p><div style="margin-top:10px">${big.map(row).join('')}</div>${small.length ? `<details ${big.length ? '' : 'open'}><summary>Smaller words (${small.length})</summary>${small.map(row).join('')}</details>` : ''}<div class="row"><button type="button" class="alt" data-x>Cancel</button><button class="go" id="tsave"></button></div></form>`
+    : `<h2>No titles found</h2><p class="hint" style="margin-top:6px">Try again closer up, straight on, with more light. One shelf at a time works best.</p><div class="row"><button class="alt" data-x>Back</button><button class="go" data-again>Another photo</button></div>`);
+  const picked = () => [...d.querySelectorAll('.tt')].filter((x) => x.firstElementChild.checked).map((x) => x.querySelector('.f').value.trim()).filter(Boolean), count1 = () => { const n = picked().length, b = $('tsave'); if (b) { b.textContent = n ? `Save ${n}` : 'Save'; b.disabled = !n; } }; count1();
+  d.oninput = count1; d.onclick = (e) => { if (e.target.closest('[data-x]')) { d.oninput = null; shelfSheet(rm, spot, false); } else if (e.target.closest('[data-again]')) choose('lib').then((x) => { if (x) titleSheet(rm, spot, x); }); };
+  const fm = d.querySelector('form'); if (fm) fm.onsubmit = async (e) => { e.preventDefault(); const names = [...new Set(picked())]; if (!names.length) return; $('tsave').disabled = true; if (await act(async () => { const id = await placeAt(rm, spot); for (let i = 0; i < names.length; i += 40) await rpc('add', { p_place: id, p_names: names.slice(i, i + 40), p_note: '' }); put('foundIt.last', id); }, `Saved ${names.length}`)) { d.oninput = null; render(); shelfSheet(rm, spot, false); } else $('tsave').disabled = false; };
+}
 // A cabinet with its door open: the shelves inside, each a button
 function cabinetSheet(rm, name, cabinet, swing) {
   const f = roomNamed(rm)?.furn.find((x) => x.name === name), c = f && cabinetOf(f, cabinet); if (!c) { shut(); return; } const base = spotOf(name, c.name), whole = atSpot(rm, base), loose = whole ? inside(whole.id) : [];

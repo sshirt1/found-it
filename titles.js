@@ -23,7 +23,7 @@ function open(step, set) {
   })().catch((e) => { closeReader(); throw e; });
 }
 // photo: an ImageBitmap or canvas. step({ mb }) while downloading, step({ reading }) after. → [{ text, main }]
-export async function readTitles(photo, step = () => {}, set = 'small') {
+export async function readTitles(photo, step = () => {}, set = 'tiny') {
   await open(step, set); step({ reading: true }); const b = await createImageBitmap(photo), got = answer('words', 120000); frame.contentWindow.postMessage({ photo: b }, '*', [b]); const words = await got; readTitles.raw = words; return titles(words);
 }
 // Words → titles: words in a row on one box, or down one spine, belong together. Big letters are most likely the title; small print is offered but not picked.
