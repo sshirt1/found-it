@@ -29,3 +29,10 @@ export function searchItems(D, q) {
     places: rank(D.places, (p) => score(words, norm(p.room + ' ' + p.spot).split(' '))),
   };
 }
+
+// For spoken questions: if every word together finds nothing ("the ice skates for the kids"), let go of the least useful words.
+export function searchLoose(D, q) {
+  const ws = norm(q).split(' ').filter((w) => w && !['the', 'my', 'our', 'a', 'an', 'for', 'of', 'to', 'in', 'on', 'and', 'with', 'is', 'are', 'that', 'we', 'i'].includes(w));
+  for (let n = ws.length; n > 0; n--) for (let i = 0; i + n <= ws.length; i++) { const t = ws.slice(i, i + n).join(' '); if (n < ws.length && t.length < 3) continue; const r = searchItems(D, t); if (r.items.length || (n === ws.length && r.places.length)) return { q: t, ...r }; }
+  return { q: ws.join(' '), items: [], places: [] };
+}

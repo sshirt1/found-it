@@ -1,4 +1,4 @@
-import assert from 'node:assert'; import { readList, splitThings, spotName, matchPlace, joinHeard, spotOrder } from '../list.js';
+import assert from 'node:assert'; import { readList, splitThings, spotName, matchPlace, joinHeard, spotOrder, holder, askFor } from '../list.js';
 let bad = 0; const eq = (a, b, m) => { try { assert.deepEqual(a, b); } catch (e) { bad++; console.log('✗', m, '\n   got ', JSON.stringify(a), '\n   want', JSON.stringify(b)); } };
 const FIVE = ['Bike helmet', 'Ice skates', 'Rollerblades', 'Birthday presents', 'Lego set'];
 const R = (t, want, mine, from) => eq(readList(t, mine, from).secs.map((s) => [s.room, spotName(s), s.things]), want, t);
@@ -39,6 +39,8 @@ R('coat closet, hats, floor, boots, upstairs bathroom, middle drawer, towels', [
 R('storage room shelf one two tents three coolers', [['Storage room', 'Shelf 1', ['Two tents', 'Three coolers']]]);
 R('on the left there are skis on the right there are sleds', [['', 'Left side', ['Skis']], ['', 'Right side', ['Sleds']]]);
 R('utility room metal rack shelf one paint cans', [['Utility room', 'Metal rack, shelf 1', ['Paint cans']]]);
+R('garage. top shelf: drill. blue bin: ice skates. sewing box: yarn', [['Garage', 'Top shelf', ['Drill']], ['Garage', 'Blue bin', ['Ice skates']], ['Garage', 'Sewing box', ['Yarn']]]);
+R('blue bin, sewing box, old bag', [['', '', ['Blue bin', 'Sewing box', 'Old bag']]]);
 // not places
 L('my desk lamp, my table saw', '', '', ['Desk lamp', 'Table saw']); L('the tool box and a ladder', '', '', ['Tool box', 'Ladder']); L('', '', '', []); L('um', '', '', []);
 const S = (t, want, mine) => eq(splitThings(t, mine), want, t);
@@ -51,4 +53,9 @@ const M = (t) => { const s = readList(t).at; return matchPlace(P, s.room, spotNa
 eq([M('in the garage tent'), M('in the garage on the left shelf tent'), M('in the hall closet hats'), M('top shelf in the hall closet hats'), M('in the attic hats')], [3, 2, null, 1, null], 'places');
 eq(['Right top shelf', 'Left bottom shelf', 'Center shelf', 'Left top shelf', 'Left middle shelf', 'Shelf 10', 'Shelf 2', ''].sort(spotOrder), ['', 'Shelf 2', 'Shelf 10', 'Left top shelf', 'Left middle shelf', 'Left bottom shelf', 'Center shelf', 'Right top shelf'], 'order');
 eq(joinHeard(['bike', 'bike helmet', 'bike helmet ice skates']), 'bike helmet ice skates', 'repeats'); eq(joinHeard(['bike helmet', 'ice skates and', 'a tent']), 'bike helmet, ice skates and a tent', 'pauses'); eq(joinHeard(["here's the stuff in", 'my closet', 'hats']), "here's the stuff in my closet, hats", 'cut off');
+const Q = (t, want) => eq(askFor(t), typeof want === 'string' ? { thing: want } : { room: want[0], spot: want[1] }, t);
+Q('Where are the ice skates?', 'ice skates'); Q('hey where did we put the christmas lights', 'christmas lights'); Q("Where's my passport", 'passport'); Q('where are my ice skates at', 'ice skates'); Q('ice skates', 'ice skates'); Q('do we have any batteries', 'batteries'); Q('who has the drill', 'drill'); Q('Okay, can you find the menorah please', 'menorah'); Q('where is the box of old photos', 'box of old photos'); Q('Where do we keep the extra light bulbs', 'extra light bulbs'); Q('wherever tent', 'wherever tent'); Q('list maker', 'list maker');
+Q("What's in the garage?", ['Garage', '']); Q("what's on the left top shelf in the storage room", ['Storage room', 'Left top shelf']); Q('what do we have in the blue bin', ['', 'Blue bin']); Q('what is in storage room shelf two', ['Storage room', 'Shelf 2']);
+eq([holder('Blue bin'), holder('Left shelf, blue bin'), holder('Bin 3, top shelf'), holder('Top shelf'), holder('')], [{ name: 'Blue bin', rest: '' }, { name: 'Blue bin', rest: 'Left shelf' }, { name: 'Bin 3', rest: 'Top shelf' }, { name: '', rest: 'Top shelf' }, { name: '', rest: '' }], 'holder');
+eq(matchPlace([{ id: 9, room: 'Garage', spot: 'Blue bin, top shelf' }, { id: 8, room: 'Attic', spot: 'Blue bin' }], 'Garage', 'Blue bin')?.id, 9, 'bin on a shelf');
 if (bad) { console.log(bad + ' failed'); process.exit(1); } console.log('list ok');

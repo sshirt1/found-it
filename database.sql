@@ -45,6 +45,11 @@ create table if not exists found_it.items (
 );
 create index if not exists items_family on found_it.items (family_id);
 create index if not exists items_place on found_it.items (place_id);
+-- who has something that was lent out, and since when
+alter table found_it.items add column if not exists lent_to text not null default '';
+alter table found_it.items add column if not exists lent_at timestamptz;
+-- rooms to go through: {"garage": {"name": "Garage", "done": true}}
+alter table found_it.families add column if not exists rooms jsonb not null default '{}';
 create table if not exists found_it.tries (user_id uuid not null, at timestamptz not null default now());
 create index if not exists tries_user on found_it.tries (user_id, at);
 alter table found_it.families enable row level security;
@@ -91,11 +96,12 @@ declare f uuid := found_it.my_family(); r jsonb;
 begin
   if f is null then return null; end if;
   select jsonb_build_object(
-    'family', jsonb_build_object('id', x.id, 'name', x.name, 'code', x.code, 'mine', x.owner = auth.uid()),
+    'family', jsonb_build_object('id', x.id, 'name', x.name, 'code', x.code, 'mine', x.owner = auth.uid(),
+      'rooms', (select coalesce(jsonb_agg(v order by lower(v->>'name')), '[]') from jsonb_each(x.rooms) e(k, v))),
     'me', found_it.my_name(),
     'members', (select coalesce(jsonb_agg(jsonb_build_object('id', m.user_id, 'name', m.name, 'owner', m.user_id = x.owner, 'me', m.user_id = auth.uid()) order by m.joined_at), '[]') from found_it.members m where m.family_id = f),
     'places', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'room', p.room, 'spot', p.spot, 'photo', p.photo, 'thumb', p.thumb, 'at', p.updated_at) order by lower(p.room), lower(p.spot)), '[]') from found_it.places p where p.family_id = f),
-    'items', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'place', i.place_id, 'name', i.name, 'note', i.note, 'by', i.by_name, 'at', i.updated_at) order by lower(i.name)), '[]') from found_it.items i where i.family_id = f),
+    'items', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'place', i.place_id, 'name', i.name, 'note', i.note, 'by', i.by_name, 'at', i.updated_at, 'lent', i.lent_to, 'lentAt', i.lent_at) order by lower(i.name)), '[]') from found_it.items i where i.family_id = f),
     'photoLimit', found_it.lim('photos')) into r
   from found_it.families x where x.id = f;
   return r;
@@ -204,6 +210,32 @@ end $$;
 create or replace function public.found_it_item_delete(p_id uuid) returns void language sql security definer set search_path = '' as $$
   delete from found_it.items where id = p_id and family_id = found_it.need()
 $$;
+
+-- Lent out (a name), or back again (nothing). When it was put away stays the same.
+create or replace function public.found_it_lend(p_id uuid, p_to text) returns void language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need(); t text := found_it.clean(p_to, 40);
+begin
+  update found_it.items set lent_to = t, lent_at = case when t = '' then null else now() end where id = p_id and family_id = f;
+  if not found then raise exception 'not found'; end if;
+end $$;
+-- Everything in one place goes to another, and the first place is taken away. Gives back a photo that nothing uses any more.
+create or replace function public.found_it_join_places(p_from uuid, p_to uuid) returns text language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need(); a found_it.places; b found_it.places; spare text;
+begin
+  select * into a from found_it.places where id = p_from and family_id = f for update; if not found then raise exception 'not found'; end if;
+  select * into b from found_it.places where id = p_to and family_id = f for update; if not found or a.id = b.id then raise exception 'not found'; end if;
+  update found_it.items set place_id = b.id where place_id = a.id;
+  if b.photo is null and a.photo is not null then update found_it.places set photo = a.photo, thumb = a.thumb where id = b.id; else spare := a.photo; end if;
+  delete from found_it.places where id = a.id; return spare;
+end $$;
+-- A room on the family's to-do list: 'todo', 'done' or 'gone' (off the list).
+create or replace function public.found_it_room_mark(p_room text, p_state text) returns void language plpgsql security definer set search_path = '' as $$
+declare f uuid := found_it.need(); n text := found_it.clean(p_room, 40);
+begin
+  if n = '' or p_state not in ('todo', 'done', 'gone') then raise exception 'bad room'; end if;
+  if p_state = 'gone' then update found_it.families set rooms = rooms - lower(n) where id = f; return; end if;
+  update found_it.families set rooms = rooms || jsonb_build_object(lower(n), jsonb_build_object('name', n, 'done', p_state = 'done')) where id = f and (rooms ? lower(n) or (select count(*) from jsonb_object_keys(rooms)) < 60);
+end $$;
 
 -- ---- photos ----
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

@@ -1,6 +1,7 @@
 // Found It: the whole page. Data comes from the found_it_* functions (database.sql); photos from the private bucket.
-import { searchItems } from './search.js';
-import { readList, joinHeard, matchPlace, spotName, spotOrder } from './list.js';
+import { searchItems, searchLoose } from './search.js';
+import { qrSVG } from './qr.js';
+import { readList, joinHeard, matchPlace, spotName, spotOrder, holder, askFor } from './list.js';
 const URL_ = 'https://nktcagxllusndvldkdxn.supabase.co', KEY_ = 'sb_publishable_XGa9-FO-Ch7ZgxnfE4bEhQ_QFHvUxH1';
 const sb = window.supabase.createClient(URL_, KEY_, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'found-it-auth' } });
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,7 @@ const inside = (id) => D.items.filter((i) => i.place === id);
 const label = (p) => (p ? p.room + (p.spot ? ' › ' + p.spot : '') : '');
 const tag = (p) => `<span class="tag">${esc(label(p))}</span>`;
 const pic = (p) => (p?.thumb ? `<img class="pic" src="${esc(p.thumb)}" alt="">` : `<span class="pic nopic">${ICON.box}</span>`);
+const lent = (i) => (i.lent ? `<span class="lent">Lent to ${esc(i.lent)}${i.lentAt ? ', ' + day(i.lentAt) : ''}</span>` : '');
 const day = (t) => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
 
 // ---- talking to the server ----
@@ -89,20 +91,22 @@ addEventListener('hashchange', () => { if ($('dlg').open) $('dlg').close(); rend
 function hero(title, sub, back, extra = '') {
   return `${offline ? '<div class="off">No connection. You can look, but not change anything.</div>' : ''}<header class="hero"><div class="wrap"><div class="bar">${back ? `<button class="back" data-go="${back === '/' ? '' : back}" aria-label="Back">←</button>` : ''}<h1>${title}${sub ? `<small>${sub}</small>` : ''}</h1>${back ? '' : '<button class="link" data-go="family" style="color:inherit;background:rgba(255,255,255,.55)">Family</button>'}</div>${extra}</div></header>`;
 }
-function itemRow(i, showTag = true) { const p = place(i.place); return `<li><button class="item" data-item="${i.id}">${pic(p)}<span class="t"><b>${esc(i.name)}</b>${showTag ? tag(p) : ''}${i.note ? `<span class="n">${esc(i.note)}</span>` : ''}</span></button></li>`; }
+function itemRow(i, showTag = true) { const p = place(i.place); return `<li><button class="item" data-item="${i.id}">${pic(p)}<span class="t"><b>${esc(i.name)}</b>${showTag ? tag(p) : ''}${lent(i)}${i.note ? `<span class="n">${esc(i.note)}</span>` : ''}</span></button></li>`; }
 const peek = (p) => { const t = inside(p.id).map((i) => i.name); return !t.length ? 'Empty' : t.length < 4 ? t.join(', ') : `${t.slice(0, 3).join(', ')} and ${t.length - 3} more`; };
 function placeRow(p) { return `<li><button class="item" data-go="place-${p.id}">${pic(p)}<span class="t"><b>${esc(p.spot || p.room)}</b><span class="n">${esc(peek(p))}</span></span></button></li>`; }
 function results() {
   if (!q.trim()) {
-    if (!D.places.length) return `<div class="empty"><h2>Nothing saved yet</h2><p>Stand in front of a closet or shelf and say what's there. It gets sorted into a list for you.</p></div>`;
+    if (!D.places.length) return `${roomsCard()}<div class="empty"><h2>Nothing saved yet</h2><p>Stand in front of a closet or shelf and say what's there. It gets sorted into a list for you.</p></div>`;
     const recent = [...D.items].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4), rooms = [...new Set(D.places.map((p) => p.room))];
     if (room && !rooms.includes(room)) room = '';
     const shown = D.places.filter((p) => !room || p.room === room);
-    return `${recent.length ? `<h2 class="lab">Just put away</h2><ul class="list two">${recent.map((i) => itemRow(i)).join('')}</ul>` : ''}
+    const out = D.items.filter((i) => i.lent).sort((x, y) => String(x.lentAt).localeCompare(String(y.lentAt)));
+    return `${roomsCard()}${out.length ? `<h2 class="lab">Lent out</h2><ul class="list two">${out.map((i) => itemRow(i)).join('')}</ul>` : ''}${recent.length ? `<h2 class="lab">Just put away</h2><ul class="list two">${recent.map((i) => itemRow(i)).join('')}</ul>` : ''}
       <h2 class="lab">Places</h2>${rooms.length > 1 ? `<div class="chips" style="margin-bottom:12px"><button data-room="" aria-pressed="${!room}">All</button>${rooms.map((r) => `<button data-room="${esc(r)}" aria-pressed="${room === r}">${esc(r)}</button>`).join('')}</div>` : ''}
       ${(room ? [room] : rooms).map((r) => `${rooms.length > 1 && !room ? `<h3 class="lab" style="margin-top:14px">${esc(r)}</h3>` : ''}<ul class="list two">${shown.filter((p) => p.room === r).sort((x, y) => spotOrder(x.spot, y.spot)).map(placeRow).join('')}</ul>`).join('')}`;
   }
-  const hit = searchItems(D, q);
+  const said = askFor(q); if (said.room || said.spot) { const ps = placesFor(said); if (ps.length) return ps.length > 1 ? `<ul class="list two">${ps.map(placeRow).join('')}</ul>` : `<ul class="list two">${ps.map(placeRow).join('')}</ul><ul class="list" style="margin-top:10px">${inside(ps[0].id).map((i) => itemRow(i, false)).join('')}</ul>`; }
+  const hit = searchItems(D, said.thing || q);
   if (!hit.items.length && !hit.places.length) return `<div class="empty"><h2>No “${esc(q.trim())}” saved</h2><p>Try a shorter word, or save where it is now.</p><div class="row" style="justify-content:center"><button class="alt" data-new="${esc(q.trim())}" style="flex:0 1 auto">Add “${esc(q.trim())}”</button></div></div>`;
   return `${hit.items.length ? `<ul class="list">${hit.items.slice(0, 40).map((i) => itemRow(i)).join('')}</ul>` : ''}${hit.places.length ? `<h2 class="lab">Places</h2><ul class="list two">${hit.places.slice(0, 10).map(placeRow).join('')}</ul>` : ''}`;
 }
@@ -114,16 +118,19 @@ function render() {
     app.innerHTML = hero(esc(p.spot || p.room), p.spot ? esc(p.room) : '', '/') + `<main class="wrap">
       ${p.photo ? `<button class="photo" data-photo="${p.id}"><img class="blur" src="${esc(p.thumb || '')}" alt="Photo of ${esc(label(p))}"><span>Tap to see the photo</span></button>` : `<div class="card" style="margin-top:0"><p><b>No photo yet.</b> <span class="hint">A photo helps everybody find the right shelf.</span></p><div class="row"><button class="alt" data-shoot="${p.id}" data-from="cam">Take a photo</button><button class="alt" data-shoot="${p.id}" data-from="lib">Choose a photo</button></div></div>`}
       <div class="card"><form data-add="${p.id}"><label for="more" style="margin-top:0">Put something here</label><div style="display:flex;gap:8px"><input class="f" id="more" maxlength="80" placeholder="Ice skates" autocomplete="off" enterkeyhint="done"><button class="go" style="flex:none;min-height:54px;font-size:17px">Add</button></div></form><button class="alt" data-talk="${p.id}" style="width:100%;margin-top:10px">${ICON.mic} Say what's here</button></div>
-      <div class="card">${things.length ? things.map((i) => `<div class="tight"><button class="t" data-item="${i.id}">${esc(i.name)}${i.note ? `<span>${esc(i.note)}</span>` : ''}</button></div>`).join('') : '<p class="hint">Nothing is saved in this place yet.</p>'}</div>
-      <div class="row"><button class="alt" data-edit="${p.id}">Rename or change photo</button><button class="alt warn" data-kill="${p.id}">Delete this place</button></div></main>`;
+      <div class="card">${things.length ? things.map((i) => `<div class="tight"><button class="t" data-item="${i.id}">${esc(i.name)}${i.note ? `<span>${esc(i.note)}</span>` : ''}${lent(i)}</button></div>`).join('') : '<p class="hint">Nothing is saved in this place yet.</p>'}</div>
+      <div class="row"><button class="alt" data-moveall="${p.id}">Move this</button><button class="alt" data-go="labels-${p.id}">Print a label</button></div><div class="row"><button class="alt" data-edit="${p.id}">Rename or change photo</button><button class="alt warn" data-kill="${p.id}">Delete this place</button></div></main>`;
     return undefined;
   }
-  if (w === 'family') return family();
+  if (w.startsWith('place-')) { toast('That place was deleted, or it belongs to another family.'); history.replaceState(null, '', location.pathname); }
+  if (w === 'family') return family(); if (w === 'rooms') return roomsPage(); if (w === 'labels' || w.startsWith('labels-')) return labelsPage(w.slice(7));
   const had = document.activeElement?.id === 'q';
-  app.innerHTML = hero('Found It', esc(D.family.name), '', `<div class="search">${ICON.find}<input id="q" type="search" placeholder="What are you looking for?" aria-label="What are you looking for?" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(q)}"><button id="clear" aria-label="Clear" ${q ? '' : 'hidden'}>✕</button></div>`)
-    + `<main class="wrap" id="res">${results()}</main><div class="fab"><div><button class="go" data-talk>${ICON.mic} Say a list</button><button class="alt" data-new="">Add one</button></div></div>`;
-  $('q').oninput = () => { q = $('q').value; $('clear').hidden = !q; $('res').innerHTML = results(); };
-  $('clear').onclick = () => { q = ''; $('q').value = ''; $('clear').hidden = true; $('res').innerHTML = results(); $('q').focus(); };
+  app.innerHTML = hero('Found It', esc(D.family.name), '', `<div class="search">${ICON.find}<input id="q" type="search" placeholder="What are you looking for?" aria-label="What are you looking for?" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(q)}"><button id="clear" aria-label="Clear" ${q ? '' : 'hidden'}>✕</button><button id="ask" aria-label="Ask out loud" ${q ? 'hidden' : ''}>${ICON.mic}</button></div>`)
+    + `<main class="wrap"><div id="told" role="status"></div><div id="res">${results()}</div></main><div class="fab"><div><button class="go" data-talk>${ICON.mic} Say a list</button><button class="alt" data-new="">Add one</button></div></div>`;
+  if (answer) showAnswer();
+  $('ask').onclick = askAloud; $('q').onfocus = () => endAsk?.();
+  $('q').oninput = () => { q = $('q').value; answer = ''; $('told').innerHTML = ''; $('ask').hidden = !!q; $('clear').hidden = !q; $('res').innerHTML = results(); };
+  $('clear').onclick = () => { q = ''; answer = ''; window.speechSynthesis?.cancel(); $('told').innerHTML = ''; $('ask').hidden = false; $('q').value = ''; $('clear').hidden = true; $('res').innerHTML = results(); $('q').focus(); };
   if (had) { $('q').focus(); }
   return undefined;
 }
@@ -136,12 +143,102 @@ function family() {
     <div class="card"><h2 style="font-size:21px">Photos</h2><div class="meter"><i style="width:${Math.min(100, n / D.photoLimit * 100)}%"></i></div><p class="hint">${n} of ${D.photoLimit} used. Photos are made small first, and only your family can open them.</p></div>
     <div class="row">${f.mine ? '<button class="alt" data-rename>Rename the family</button><button class="alt" data-recode>Get a new code</button>' : ''}<button class="alt warn" data-leave>Leave this family</button>${f.mine ? '<button class="alt warn" data-wipe>Delete everything</button>' : ''}</div></main>`;
 }
+// ---- ask out loud ----
+let answer = '', endAsk = null;
+const placesFor = ({ room: r, spot: s }) => { const one = matchPlace(D.places, r, s); if (one && s) return [one]; const has = (x, y) => x.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter(Boolean).every((w) => y.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').includes(w)); return D.places.filter((p) => (!r || has(r, p.room)) && (!s || has(s, p.spot))).sort((x, y) => spotOrder(x.spot, y.spot)); };
+const plural = (n) => /[^s]s$/i.test(n.trim()) && !/^an? /i.test(n);
+const low = (s) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+const spoken = (p) => `in the ${low(p.room)}${p.spot ? ', ' + low(p.spot) : ''}`;
+const listed = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+function reply(text) { // what to search for, and the answer in words
+  const said = askFor(text);
+  if (said.room || said.spot) {
+    const ps = placesFor(said), name = [said.room, said.spot].filter(Boolean).join(', '); q = text;
+    if (!ps.length) return `I don't have anything saved for ${low(name)}.`; const n = ps.reduce((k, p) => k + inside(p.id).length, 0);
+    if (ps.length > 1) return `There ${n === 1 ? 'is 1 thing' : `are ${n} things`} in ${ps.length} spots there.`;
+    const t = inside(ps[0].id).map((i) => low(i.name)); return t.length ? `Here's what's there: ${listed(t.length > 8 ? [...t.slice(0, 7), `${t.length - 7} more`] : t)}.` : 'Nothing is saved there yet.';
+  }
+  const hit = searchLoose(D, said.thing); q = hit.items.length ? hit.q : said.thing; if (!hit.items.length) return `I don't have ${said.thing ? `“${said.thing}”` : 'that'} saved.`;
+  const one = (i) => { const p = place(i.place), s = plural(i.name); return i.lent ? `The ${low(i.name)} ${s ? 'are' : 'is'} lent to ${i.lent}. ${s ? 'They go' : 'It goes'} ${spoken(p)}.` : `The ${low(i.name)} ${s ? 'are' : 'is'} ${spoken(p)}.`; };
+  const top = hit.items.slice(0, 2); return top.map(one).join(' ') + (hit.items.length > 2 ? ` There ${hit.items.length === 3 ? 'is 1 more' : `are ${hit.items.length - 2} more`} on the screen.` : '');
+}
+function sayIt(t) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t.replace(/[“”]/g, '')); u.lang = 'en-US'; speechSynthesis.speak(u); } catch (e) { /* the answer is on the screen too */ } }
+function showAnswer() { $('told').innerHTML = `<div class="ans"><p>${esc(answer)}</p><button class="alt" id="again" aria-label="Hear it">🔊</button></div>`; $('again').onclick = () => sayIt(answer); }
+function askAloud() {
+  if (endAsk) { endAsk(); return; }
+  if (!Heard) { $('q').focus(); toast('Tap the microphone on your keyboard, then ask.'); return; }
+  const box = $('q'), b = $('ask'); let text = '', why = '', over = false; const r = new Heard(); r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = false; try { speechSynthesis.cancel(); } catch (e) { /* */ }
+  const reset = () => { over = true; clearTimeout(t); endAsk = null; b.classList.remove('on'); b.setAttribute('aria-label', 'Ask out loud'); box.placeholder = 'What are you looking for?'; };
+  const done = () => {
+    if (over) return; reset(); if (!text.trim()) { box.value = ''; if (why && !['no-speech', 'aborted'].includes(why)) { box.focus(); toast(why === 'not-allowed' ? 'The microphone is turned off for this page. Use the one on your keyboard.' : 'Listening doesn\'t work here. Use the microphone on your keyboard.'); } else toast('I didn\'t hear anything. Tap the microphone and try again.'); return; }
+    if (where()) return; answer = reply(text); render(); scrollTo(0, 0); sayIt(answer);
+  };
+  const t = setTimeout(() => { try { r.stop(); } catch (e) { /* */ } setTimeout(done, 800); }, 9000);
+  endAsk = () => { try { r.stop(); } catch (e) { /* */ } setTimeout(done, 1200); };
+  r.onresult = (e) => { if (over) return; text = joinHeard(Array.from(e.results, (x) => x[0]?.transcript || '')); box.value = text; }; r.onerror = (e) => { why = e.error; }; r.onend = done;
+  b.classList.add('on'); b.setAttribute('aria-label', 'Stop listening'); box.value = ''; box.placeholder = 'Listening…';
+  try { r.start(); } catch (e) { why = 'broken'; done(); }
+}
+
+// ---- rooms to go through ----
+const roomList = () => { const m = new Map(); for (const x of D.family.rooms || []) m.set(x.name.toLowerCase(), { ...x, listed: true }); for (const p of D.places) if (!m.has(p.room.toLowerCase())) m.set(p.room.toLowerCase(), { name: p.room, done: false }); return [...m.values()].map((x) => { const ps = D.places.filter((p) => p.room.toLowerCase() === x.name.toLowerCase()); return { ...x, spots: ps.length, n: ps.reduce((k, p) => k + inside(p.id).length, 0) }; }); };
+const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function roomsCard() {
+  const rs = roomList(), done = rs.filter((x) => x.done).length;
+  if (!rs.length) return '<button class="card prog" data-go="rooms" style="margin-top:0"><b>Make a list of rooms</b><span class="hint">Do one at a time and see how far you\'ve come.</span></button>';
+  return `<button class="card prog" data-go="rooms" style="margin-top:0"><b>${done === rs.length ? 'Every room is done!' : `${done} of ${many(rs.length, 'room')} done`}</b><span class="meter"><i style="width:${done / rs.length * 100}%"></i></span></button>`;
+}
+function roomsPage() {
+  const rs = roomList().sort((x, y) => x.done - y.done || y.n - x.n || x.name.localeCompare(y.name)), done = rs.filter((x) => x.done).length, more = MORE.filter((r) => !rs.some((x) => x.name.toLowerCase() === r.toLowerCase()));
+  $('app').innerHTML = hero('Rooms', rs.length ? `${done} of ${rs.length} done` : '', '/') + `<main class="wrap">
+    ${rs.length ? `<div class="meter big"><i style="width:${done / rs.length * 100}%"></i></div>` : '<p class="hint" style="margin-bottom:12px">Pick the rooms you want to go through. Then do one whenever you have a few minutes.</p>'}
+    ${rs.map((x) => `<div class="card room ${x.done ? 'did' : ''}"><div class="t"><b>${esc(x.name)}</b><span class="hint">${x.spots ? `${many(x.spots, 'spot')}, ${many(x.n, 'thing')}` : 'Not started'}</span></div><button class="chk" data-mark="${esc(x.name)}" data-to="${x.done ? 'todo' : 'done'}" aria-pressed="${x.done}">${x.done ? '✓ Done' : 'Mark done'}</button><div class="row"><button class="alt" data-talkroom="${esc(x.name)}">${ICON.mic} Say a list</button>${x.spots ? `<button class="alt" data-see="${esc(x.name)}">See it</button>` : `<button class="alt warn" data-mark="${esc(x.name)}" data-to="gone">Remove</button>`}</div></div>`).join('')}
+    <div class="card"><h2 style="font-size:21px">Add a room</h2><div class="chips" style="margin-top:10px">${more.map((r) => `<button data-mark="${r}" data-to="todo">+ ${r}</button>`).join('')}</div><form data-room-new style="display:flex;gap:8px;margin-top:12px"><input class="f" id="nr" maxlength="40" placeholder="Another room" aria-label="Another room" autocomplete="off"><button class="go" style="flex:none;min-height:54px;font-size:17px">Add</button></form></div>
+    ${D.places.length ? '<div class="row"><button class="alt" data-go="labels">Print labels for shelves and bins</button></div>' : ''}</main>`;
+}
+const MORE = ['Kitchen', 'Garage', 'Basement', 'Attic', 'Storage room', 'Hall closet', 'Main bedroom', 'Kids\' room', 'Bathroom', 'Laundry room', 'Office', 'Living room', 'Shed'];
+
+// ---- labels to print ---- 2 × 4 inches, ten to a page. The code opens this place; only somebody already in the family sees what's there.
+let picked = null, pickedFor = null;
+function labelsPage(id) {
+  if (!picked || pickedFor !== id) { pickedFor = id; picked = new Set(id && place(id) ? [id] : D.places.map((p) => p.id)); }
+  const rooms = [...new Set(D.places.map((p) => p.room))], on = rooms.flatMap((r) => D.places.filter((p) => p.room === r && picked.has(p.id)).sort((x, y) => spotOrder(x.spot, y.spot))), base = location.origin + location.pathname + '#place-';
+  const one = (p) => { const h = holder(p.spot), big = h.name || p.spot || p.room, small = [big === p.room ? '' : p.room, h.name ? h.rest : ''].filter(Boolean).join(', '); return `<div class="lb">${qrSVG(base + p.id)}<div><b class="${big.length > 26 ? 'l3' : big.length > 13 ? 'l2' : ''}">${esc(big)}</b>${small ? `<span>${esc(small)}</span>` : ''}<small>Scan to see what's inside</small></div></div>`; };
+  const pages = []; for (let i = 0; i < on.length; i += 10) pages.push(on.slice(i, i + 10));
+  $('app').innerHTML = `<div class="noprint">${hero('Print labels', '', id && place(id) ? 'place-' + id : 'rooms')}<main class="wrap" style="padding-bottom:20px"><p>Tape one on each bin or shelf. Point a phone's camera at it to see what's inside.</p><p class="hint" style="margin-top:6px">Use plain paper and cut them out, or 2 × 4 inch label sheets (Avery 5163, ten on a page). Print at 100% size.</p>
+    ${rooms.map((r) => { const ps = D.places.filter((p) => p.room === r).sort((x, y) => spotOrder(x.spot, y.spot)); return `<h2 class="lab">${esc(r)}</h2><div class="chips">${ps.map((p) => `<button data-lab="${p.id}" aria-pressed="${picked.has(p.id)}">${esc(p.spot || p.room)}</button>`).join('')}</div>`; }).join('')}
+    <div class="row"><button class="alt" data-lab="${on.length === D.places.length ? 'none' : 'all'}">${on.length === D.places.length ? 'Clear all' : 'Choose all'}</button><button class="go" data-print ${on.length ? '' : 'disabled'}>Print ${on.length ? many(on.length, 'label') : 'labels'}</button></div></main></div>
+    <div class="sheets">${pages.map((g) => `<div class="sheet">${g.map(one).join('')}</div>`).join('')}</div>`;
+}
+
+// ---- a whole bin moved ----
+async function moveAll(p) {
+  const h = holder(p.spot), rooms = [...new Set([...D.places.map((x) => x.room), ...ROOMS])].slice(0, 9), what = h.name || p.spot || p.room, n = inside(p.id).length;
+  const d = dlg(`<form><h2>Where is “${esc(what)}” now?</h2><p class="hint" style="margin-top:4px">${n ? `${n === 1 ? 'The 1 thing' : `All ${n} things`} in it will move too.` : 'Nothing is in it yet.'}</p><label for="rm" style="margin-top:12px">Room</label><input class="f" id="rm" maxlength="40" value="${esc(p.room)}" autocomplete="off"><div class="chips" style="margin-top:8px">${rooms.map((r) => `<button type="button" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+    <label for="sp">${h.name ? 'Which shelf is it on?' : 'Shelf, drawer or bin'} <i>(optional)</i></label><input class="f" id="sp" maxlength="40" value="${esc(h.name ? h.rest : p.spot)}" placeholder="Left top shelf" autocomplete="off"><div class="chips" style="margin-top:8px">${SPOTS.map((r) => `<button type="button" data-s="${r}">${r}</button>`).join('')}</div>
+    <div class="row"><button type="button" class="alt" data-x>Cancel</button><button class="go">Move it</button></div>${n && D.places.length > 1 ? '<button type="button" class="link" data-in style="margin-top:8px">Put the things in another saved place instead</button>' : ''}</form>`);
+  d.onclose = null;
+  const into = async (to) => { let spare; if (await act(async () => { spare = await rpc('join_places', { p_from: p.id, p_to: to.id }); }, `Moved to ${label(to)}`)) { if (spare) dropPhotos([spare]); shut(); goTo('place-' + to.id); } };
+  d.onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return; const s = b.dataset; if (s.r) $('rm').value = s.r; else if (s.s) $('sp').value = s.s; else if ('x' in s) shut();
+    else if ('in' in s) d.innerHTML = `<h2>Put everything where?</h2><p class="hint" style="margin-top:4px">“${esc(label(p))}” will be taken off your list.</p><div class="pick" style="max-height:55vh">${D.places.filter((x) => x.id !== p.id).map((x) => `<button data-into="${x.id}">${pic(x)}<span>${esc(label(x))}</span></button>`).join('')}</div><div class="row"><button class="alt" data-x>Cancel</button></div>`;
+    else if (s.into) into(place(s.into));
+  };
+  d.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault(); const r = $('rm').value.trim(), at = $('sp').value.trim(), s = [h.name, h.name ? low(at) : at].filter(Boolean).join(', ').slice(0, 60); if (!r) { toast('Which room is it in?'); $('rm').focus(); return; }
+    const same = D.places.find((x) => x.id !== p.id && x.room.toLowerCase() === r.toLowerCase() && x.spot.toLowerCase() === s.toLowerCase());
+    if (same) { if (await ask('You already have that place', `“${label(same)}” is saved already. Put everything together there?`, 'Put together', false)) into(same); return; }
+    if (await act(() => rpc('place', { p_id: p.id, p_room: r, p_spot: s, p_photo: null, p_thumb: null }), 'Moved')) { shut(); render(); if (p.photo) toast('Moved. If the photo shows the old spot, take a new one.'); }
+  };
+}
 const SHELF = `<svg class="shelf" viewBox="0 0 430 190" aria-hidden="true"><path d="M10 176h410M10 92h410" stroke="#1b2733" stroke-width="10" stroke-linecap="round"/><g stroke="#1b2733" stroke-width="5" stroke-linejoin="round"><path d="M34 34h92v53H34z" fill="#0b7a75"/><path d="M28 24h104v14H28z" fill="#12a39c"/><path d="M160 46h70v41h-70z" fill="#fff"/><path d="M252 87V40l30-18 30 18v47z" fill="#ff7f50"/><circle cx="364" cy="62" r="25" fill="#fff"/><path d="M40 118h120v53H40z" fill="#e9a15b"/><path d="M40 118h120l-14-14H54z" fill="#f3b878"/><path d="M190 110h34v61h-34zM224 122h28v49h-28z" fill="#5b8def"/><path d="M284 118h112v53H284z" fill="#fff"/></g><path d="M56 52h48v16H56zM66 138h68v16H66zM306 138h68v14h-68z" fill="#1b2733"/><circle cx="340" cy="144" r="34" fill="none" stroke="#1b2733" stroke-width="9"/><path d="m365 168 22 18" stroke="#1b2733" stroke-width="13" stroke-linecap="round"/></svg>`;
 let mode = '';
 function start() {
+  if (where().startsWith('place-')) { put('foundIt.go', { id: where().slice(6), at: Date.now() }); if (!mode) mode = 'join'; }
   const m = /^join-([A-Za-z0-9-]+)$/.exec(where()); if (m && !mode) mode = 'join';
   const code = m ? m[1].toUpperCase() : '', me = esc(get('foundIt.me') || '');
   $('app').innerHTML = `<div class="start"><div class="wrap" style="width:100%">${SHELF}<h1>Found It</h1><p class="sub">Save where you put things. Later, search and see the exact shelf.</p>
+    ${where().startsWith('place-') ? '<p class="note" style="text-align:left">You scanned a label. Join its family with their code to see what\'s inside.</p>' : ''}
     ${mode === 'new' ? `<form class="card" data-form="new"><label for="fam" style="margin-top:0">What should we call your family?</label><input class="f" id="fam" maxlength="40" placeholder="The Millers" autocomplete="off"><label for="me">Your first name</label><input class="f" id="me" maxlength="30" value="${me}" autocomplete="given-name"><div class="row"><button class="go">Create our family</button><button type="button" class="alt" data-mode="">Back</button></div></form>`
     : mode === 'join' ? `<form class="card" data-form="join"><label for="code" style="margin-top:0">Family code</label><input class="f" id="code" value="${esc(code)}" placeholder="ABCD-2345" maxlength="12" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" style="text-transform:uppercase;letter-spacing:2px;font-weight:700"><label for="me">Your first name</label><input class="f" id="me" maxlength="30" value="${me}" autocomplete="given-name"><div class="row"><button class="go">Join</button><button type="button" class="alt" data-mode="">Back</button></div></form>`
     : `<div class="card"><button class="go" data-mode="new" style="width:100%">Start our family</button><button class="alt" data-mode="join" style="width:100%;margin-top:10px">Join with a code</button><p class="hint" style="margin-top:12px">Free, with no email or password.</p></div>`}</div></div>`;
@@ -236,11 +333,11 @@ function hush(keepIt = true) { // stop, and wait a moment for the last words
   const me = ear; if (!me) return Promise.resolve(); me.on = false; clearTimeout(me.t); if (!keepIt) { ear = null; try { me.r.onend = null; me.r.abort(); } catch (e) { /* */ } return Promise.resolve(); }
   return new Promise((ok) => { const end = () => { if (ear === me) me.r.onend?.(); ok(); }; me.done = ok; setTimeout(end, 1500); try { me.r.stop(); } catch (e) { end(); } });
 }
-function talk(pre = null) {
+function talk(pre = null, inRoom = '') {
   if (offline) { toast('No connection right now. Try again when you\'re back online.'); return; }
   if (T && !count(T.secs)) T = null;
   if (!T) { let old = null; try { old = JSON.parse(sessionStorage.getItem('foundIt.said')); } catch (e) { /* */ } T = old && count(old.secs) ? old : { secs: [], at: {}, pre }; }
-  T.pre = pre; const p = place(pre); if (p) T.at = { room: p.room, furn: '', spot: p.spot };
+  T.pre = pre; const p = place(pre); if (p) T.at = { room: p.room, furn: '', spot: p.spot }; else if (inRoom) T.at = { room: inRoom, furn: '', spot: '' };
   let typing = !Heard, note = '';
   const d = dlg('<div id="tk"></div>'); d.className = 'talk';
   const where = (s) => [s.room || 'Which room?', spotName(s)].filter(Boolean).join(' › ');
@@ -250,7 +347,7 @@ function talk(pre = null) {
     const secs = live ? merged(read(live).secs) : T.secs, n = count(secs), on = !!ear, box = $('list'), keepAt = d.scrollTop;
     if (on && $('heard')) { box.innerHTML = secHTML(secs, true); $('heard').textContent = live ? '“' + live.slice(-90) + '”' : 'Listening…'; box.lastElementChild?.scrollIntoView({ block: 'nearest' }); return; }
     $('tk').innerHTML = `<h2>${on ? 'Listening' : n ? `${n} ${n === 1 ? 'thing' : 'things'} so far` : 'Say what you have'}</h2>
-      ${on ? '<p class="heard" id="heard" aria-live="off">Listening…</p>' : n ? '<p class="hint" style="margin-top:4px">Tap anything to fix it. Nothing is saved yet.</p>' : `<div class="eg"><p>“Storage room. <b>Left top shelf:</b> tent, sleeping bags. <b>Left middle shelf:</b> ice skates, bike helmet…”</p></div><p class="hint">Say the room, then the shelf or drawer, then what's on it. When you get to the next shelf, just say it.</p>`}
+      ${on ? '<p class="heard" id="heard" aria-live="off">Listening…</p>' : n ? '<p class="hint" style="margin-top:4px">Tap anything to fix it. Nothing is saved yet.</p>' : p || inRoom ? `<div class="eg"><p>${p ? `For <b>${esc(label(p))}</b>. Just say what's there: “tent, sleeping bags…”` : `For <b>${esc(inRoom)}</b>. Say the shelf, then what's on it: “<b>Top shelf:</b> tent, sleeping bags. <b>Middle shelf:</b> ice skates…”`}</p></div>` : `<div class="eg"><p>“Storage room. <b>Left top shelf:</b> tent, sleeping bags. <b>Left middle shelf:</b> ice skates, bike helmet…”</p></div><p class="hint">Say the room, then the shelf or drawer, then what's on it. When you get to the next shelf, just say it.</p>`}
       ${note ? `<p class="note">${note}</p>` : ''}
       <div id="list">${secHTML(secs, on)}</div>
       ${typing && !on ? `<label for="ty">${Heard ? 'Type your list' : 'Tap here, then the microphone on your keyboard'}</label><textarea class="f" id="ty" rows="3" placeholder="Hall closet, top shelf: hats, scarves"></textarea><div class="row"><button class="${n ? 'alt' : 'go'}" data-a="read">Add to the list</button></div>` : ''}
@@ -288,7 +385,7 @@ function talk(pre = null) {
   };
   const save = async (b) => {
     T.secs = T.secs.filter((s) => s.things.length); const none = T.secs.findIndex((s) => !s.room); if (none >= 0) { fixPlace(none); toast('Which room is this in?'); return; }
-    b.disabled = true; b.textContent = 'Saving…'; const total = count(T.secs), spots = T.secs.length; let last = null, some = false;
+    b.disabled = true; b.textContent = 'Saving…'; const total = count(T.secs), spots = T.secs.length, oneRoom = new Set(T.secs.map((s) => s.room.toLowerCase())).size === 1; let last = null, some = false;
     const ok = await act(async () => {
       const made = [];
       while (T.secs.length) { // one place at a time, and each is crossed off once saved, so trying again never saves it twice
@@ -298,27 +395,29 @@ function talk(pre = null) {
       }
     });
     if (!ok) { if (some) { await load().catch(() => {}); render(); } stash(); draw(); return; }
-    put('foundIt.last', last); dropDraft(); q = ''; room = place(last)?.room || ''; render();
+    put('foundIt.last', last); dropDraft(); q = ''; room = (oneRoom && place(last)?.room) || ''; render();
     d.onclose = null; d.className = ''; dlg(`<h2>Saved ${total} ${total === 1 ? 'thing' : 'things'}</h2><p style="margin-top:8px">${spots === 1 ? `They're in ${esc(label(place(last)))}.` : `They're sorted into ${spots} places.`} Search for any of them to see where it is.</p><div class="row"><button class="go" data-more>${ICON.mic} Another spot</button><button class="alt" data-x>Done</button></div>`);
     d.onclick = (e) => { const c = e.target.closest('button')?.dataset; if (!c) return; if ('more' in c) { d.onclick = null; talk(); } else shut(); };
   };
   d.onclick = async (e) => {
     const b = e.target.closest('button'); if (!b || b.closest('form')) return; const a = b.dataset.a;
     if (b.dataset.th || b.dataset.sec) { if (ear) { await hush(); return; } if (b.dataset.sec) fixPlace(+b.dataset.sec); else fixThing(...b.dataset.th.split(',').map(Number)); } else if (a === 'talk') start(); else if (a === 'stop') { b.disabled = true; await hush(); }
-    else if (a === 'type') { typing = true; note = ''; draw(); $('ty').focus(); } else if (a === 'read') { const v = $('ty').value; if (!v.trim()) { $('ty').focus(); return; } take(v); note = ''; draw(); } else if (a === 'clear') { if (count(T.secs) > 3 && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to clear it all'; return; } const pr = T.pre, pl = place(pr); dropDraft(); T = { secs: [], at: pl ? { room: pl.room, furn: '', spot: pl.spot } : {}, pre: pr }; note = ''; draw(); }
+    else if (a === 'type') { typing = true; note = ''; draw(); $('ty').focus(); } else if (a === 'read') { const v = $('ty').value; if (!v.trim()) { $('ty').focus(); return; } take(v); note = ''; draw(); } else if (a === 'clear') { if (count(T.secs) > 3 && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to clear it all'; return; } const pr = T.pre, pl = place(pr); dropDraft(); T = { secs: [], at: pl ? { room: pl.room, furn: '', spot: pl.spot } : inRoom ? { room: inRoom } : {}, pre: pr }; note = ''; draw(); }
     else if (a === 'save') { if ($('ty')?.value.trim()) { take($('ty').value); draw(); toast('I added what was in the box. Check it, then save.'); return; } save(b); } else if (a === 'x') { if (!count(T.secs)) dropDraft(); shut(); }
   };
   draw();
 }
 function itemForm(i) {
   const p = place(i.place);
-  const d = dlg(`<h2>${esc(i.name)}</h2>${tag(p)}${i.note ? `<p style="margin-top:8px">${esc(i.note)}</p>` : ''}<div style="margin-top:12px">${p.photo ? `<button class="photo" data-photo="${p.id}"><img class="blur" src="${esc(p.thumb || '')}" alt=""><span>Tap to see the photo</span></button>` : '<p class="hint">No photo of this place yet.</p>'}</div>
-    <p class="hint" style="margin-top:10px">Saved ${day(i.at)}${i.by ? ` by ${esc(i.by)}` : ''}</p><div class="row"><button class="go" data-a="move">Move it</button><button class="alt" data-a="edit">Edit</button></div><div class="row"><button class="alt" data-a="place">See everything there</button><button class="alt warn" data-a="del">Delete</button></div><div class="row"><button class="alt" data-a="x">Close</button></div>`);
+  const d = dlg(`<h2>${esc(i.name)}</h2>${tag(p)}${lent(i)}${i.note ? `<p style="margin-top:8px">${esc(i.note)}</p>` : ''}<div style="margin-top:12px">${p.photo ? `<button class="photo" data-photo="${p.id}"><img class="blur" src="${esc(p.thumb || '')}" alt=""><span>Tap to see the photo</span></button>` : '<p class="hint">No photo of this place yet.</p>'}</div>
+    <p class="hint" style="margin-top:10px">Saved ${day(i.at)}${i.by ? ` by ${esc(i.by)}` : ''}</p><div class="row"><button class="go" data-a="move">Move it</button><button class="alt" data-a="edit">Edit</button></div><div class="row"><button class="alt" data-a="place">See everything there</button><button class="alt warn" data-a="del">Delete</button></div><div class="row"><button class="alt" data-a="${i.lent ? 'back' : 'lend'}">${i.lent ? 'It\'s back' : 'Lend it'}</button><button class="alt" data-a="x">Close</button></div>`);
   d.onclose = null;
   d.onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a;
     if (b.dataset.photo) showPhoto(b); else if (a === 'x') shut(); else if (a === 'place') { shut(); goTo('place-' + p.id); }
     else if (a === 'del') { if (await ask(`Delete “${i.name}”?`, 'It will be gone for your whole family.', 'Delete')) if (await act(() => rpc('item_delete', { p_id: i.id }), 'Deleted')) render(); }
+    else if (a === 'back') { if (await act(() => rpc('lend', { p_id: i.id, p_to: '' }), `Good. It goes ${spoken(p)}.`)) { shut(); render(); } }
+    else if (a === 'lend') { const who = await askText(`Who has “${i.name}”?`, '', 40, 'Save'); if (who && await act(() => rpc('lend', { p_id: i.id, p_to: who }), `Lent to ${who}`)) render(); }
     else if (a === 'edit') { d.innerHTML = `<form><h2>Edit</h2><label for="en">What is it?</label><input class="f" id="en" maxlength="80" value="${esc(i.name)}"><label for="et">Note</label><input class="f" id="et" maxlength="200" value="${esc(i.note)}"><div class="row"><button type="button" class="alt" data-a="x">Cancel</button><button class="go">Save</button></div></form>`; d.querySelector('form').onsubmit = async (x) => { x.preventDefault(); if (!$('en').value.trim()) return; if (await act(() => rpc('item', { p_id: i.id, p_place: i.place, p_name: $('en').value, p_note: $('et').value }), 'Saved')) { shut(); render(); } }; }
     else if (a === 'move') { d.innerHTML = `<h2>Where is “${esc(i.name)}” now?</h2><div class="pick" style="max-height:55vh">${D.places.filter((x) => x.id !== i.place).map((x) => `<button data-to="${x.id}">${pic(x)}<span>${esc(label(x))}</span></button>`).join('')}</div><div class="row"><button class="alt" data-a="new">+ A new place</button><button class="alt" data-a="x">Cancel</button></div>`; }
     let to = b.dataset.to; if (a === 'new') { d.onclick = null; to = await placeForm(null); }
@@ -336,7 +435,10 @@ const link = () => `${location.origin}${location.pathname}#join-${D.family.code}
 $('app').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return; const s = b.dataset;
   if (s.mode != null) { mode = s.mode; if (!mode && where()) history.replaceState(null, '', location.pathname); start(); } else if (s.go != null) { goTo(s.go); } else if (s.room != null) { room = s.room; $('res').innerHTML = results(); } else if (s.item) itemForm(D.items.find((i) => i.id === s.item)); else if (s.photo) showPhoto(b);
-  else if (s.talk != null) talk(s.talk || null); else if (s.new != null) addForm(s.new); else if (s.edit) { await placeForm(place(s.edit)); render(); }
+  else if (s.talk != null) talk(s.talk || null); else if (s.talkroom) talk(null, s.talkroom); else if (s.moveall) moveAll(place(s.moveall));
+  else if (s.mark) { if (await act(() => rpc('room_mark', { p_room: s.mark, p_state: s.to }), s.to === 'done' ? `${s.mark} is done!` : '')) render(); } else if (s.see) { room = s.see; q = ''; goTo(''); }
+  else if (s.lab) { if (s.lab === 'all') picked = new Set(D.places.map((p) => p.id)); else if (s.lab === 'none') picked = new Set(); else if (!picked.delete(s.lab)) picked.add(s.lab); const y = scrollY; render(); scrollTo(0, y); } else if ('print' in s) print();
+  else if (s.new != null) addForm(s.new); else if (s.edit) { await placeForm(place(s.edit)); render(); }
   else if (s.shoot) { const p = place(s.shoot), f = await choose(s.from); if (!f) return; let ph; try { ph = await shrink(f); } catch (x) { toast('That photo couldn\'t be opened. Try another one.'); return; } toast('Saving the photo…'); let why = ''; const ok = await act(async () => { try { const n = await sendPhoto(ph); try { await rpc('place', { p_id: p.id, p_room: p.room, p_spot: p.spot, p_photo: n, p_thumb: ph.thumb }); } catch (x) { dropPhotos([n]); throw x; } } catch (x) { why = x.say || ''; throw x; } }, 'Photo saved'); if (why) toast(why); if (ok) render(); }
   else if (s.kill) { const p = place(s.kill), n = inside(p.id).length; if (await ask(`Delete “${label(p)}”?`, n ? `The ${n === 1 ? '1 thing' : n + ' things'} saved here will be deleted too. To keep them, move them first.` : 'It will be gone for your whole family.', 'Delete')) if (await act(async () => { await rpc('place_delete', { p_id: p.id }); await dropPhotos([p.photo]); }, 'Deleted')) goTo(''); }
   else if ('invite' in s || 'copy' in s) { const text = `Join “${D.family.name}” on Found It, so we can all look up where things are. Code: ${D.family.code}`; if ('invite' in s && navigator.share) { navigator.share({ title: 'Found It', text, url: link() }).catch(() => {}); } else { try { await navigator.clipboard.writeText('invite' in s ? `${text}\n${link()}` : link()); toast('Copied. Paste it in a message.'); } catch (x) { toast('Give them the code shown here.'); } } }
@@ -349,6 +451,7 @@ $('app').addEventListener('click', async (e) => {
 function out() { set(null); mode = ''; q = ''; history.replaceState(null, '', location.pathname); render(); }
 $('app').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target;
+  if ('roomNew' in f.dataset) { const v = $('nr').value.trim(); if (v && await act(() => rpc('room_mark', { p_room: v, p_state: 'todo' }))) render(); return; }
   if (f.dataset.add) { const v = $('more').value.trim(); if (!v) return; if (await act(() => rpc('add', { p_place: f.dataset.add, p_names: [v] }), 'Saved')) { put('foundIt.last', f.dataset.add); render(); $('more').focus(); } return; }
   const me = $('me').value.trim(), join = f.dataset.form === 'join', x = (join ? $('code') : $('fam')).value.trim();
   if (!x) { toast(join ? 'Type the family code.' : 'Give your family a name.'); return; } if (!me) { toast('Type your first name.'); $('me').focus(); return; }
@@ -356,7 +459,7 @@ $('app').addEventListener('submit', async (e) => {
   try {
     await signIn(); let r = join ? await rpc('join', { p_code: x, p_me: me }) : await rpc('create', { p_family: x, p_me: me });
     if (r?.error === 'same name') { if (await ask(`Are you the same ${me}?`, `There's already a ${me} in this family. If that's you on another phone, this one takes its place. If not, go back and use a different name.`, 'Yes, that\'s me', false)) r = await rpc('join', { p_code: x, p_me: me, p_same: true }); else r = { error: 'stay' }; }
-    if (r?.error) { if (r.error !== 'stay') toast('That code doesn\'t match a family. Check it and try again.'); } else { put('foundIt.me', me); set(r); mode = ''; history.replaceState(null, '', location.pathname); render(); }
+    if (r?.error) { if (r.error !== 'stay') toast('That code doesn\'t match a family. Check it and try again.'); } else { put('foundIt.me', me); set(r); mode = ''; const g = get('foundIt.go'); put('foundIt.go', null); history.replaceState(null, '', location.pathname + (g && Date.now() - g.at < 36e5 && place(g.id) ? '#place-' + g.id : '')); render(); }
   } catch (err) { console.warn(err); toast(/already in a family/.test(err.message) ? 'This phone is already in a family.' : friendly(err)); if (/already in/.test(err.message)) { await load(); render(); } } finally { busy = false; go.disabled = false; }
 });
 

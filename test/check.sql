@@ -16,6 +16,21 @@ do $$ declare a jsonb; p uuid; begin
   a := public.found_it_all(); assert a->'places'->0->>'photo' like '1111%'; assert a->'places'->0->>'spot' = 'Top shelf';
 end $$;
 select pg_temp.fails($q$ select public.found_it_create('X','Y') $q$, 'already in');
+-- lending, joining two places, rooms to do
+do $$ declare a jsonb; p uuid := (select v from t where k='place')::uuid; q uuid; i uuid; begin
+  a := public.found_it_all(); i := (a->'items'->1->>'id')::uuid; assert a->'items'->1->>'lent' = '';
+  perform public.found_it_lend(i, '  Shai '); a := public.found_it_all(); assert a->'items'->1->>'lent' = 'Shai' and a->'items'->1->>'lentAt' is not null;
+  perform public.found_it_lend(i, ''); a := public.found_it_all(); assert a->'items'->1->>'lent' = '' and a->'items'->1->>'lentAt' is null;
+  q := public.found_it_place(null, 'Attic', 'Blue bin'); perform public.found_it_add(q, array['Kite']);
+  perform pg_temp.fails(format('select public.found_it_join_places(%L, %L)', q, q), 'not found');
+  assert public.found_it_join_places(q, p) is null; a := public.found_it_all(); assert jsonb_array_length(a->'items') = 3 and jsonb_array_length(a->'places') = 1;
+  perform public.found_it_item_delete((select (x->>'id')::uuid from jsonb_array_elements(a->'items') x where x->>'name' = 'Kite'));
+  q := public.found_it_place(null, 'Shed', ''); assert public.found_it_join_places(p, q) is null; a := public.found_it_all(); assert a->'places'->0->>'photo' like '1111%', 'the photo goes along';
+  p := public.found_it_place(q, 'Garage', 'Top shelf'); update t set v = p::text where k = 'place';
+  perform public.found_it_room_mark('Garage', 'todo'); perform public.found_it_room_mark('garage', 'done'); perform public.found_it_room_mark('Attic', 'todo'); a := public.found_it_all()->'family'->'rooms';
+  assert jsonb_array_length(a) = 2 and a->0->>'name' = 'Attic' and (a->1->>'done')::boolean; perform public.found_it_room_mark('ATTIC', 'gone'); assert jsonb_array_length(public.found_it_all()->'family'->'rooms') = 1;
+end $$;
+select pg_temp.fails($q$ select public.found_it_room_mark('A', 'x') $q$, 'bad room');
 select pg_temp.fails(format($q$ insert into storage.objects (bucket_id,name) values ('found-it','%s/../x.jpg') $q$, (select v from t where k='fam')), 'row-level');
 select pg_temp.fails($q$ select public.found_it_place(null,'A','','x','<script>') $q$, 'bad photo');
 select pg_temp.fails($q$ select * from found_it.items $q$, 'permission denied');
@@ -27,6 +42,7 @@ do $$ declare n int; begin
   delete from storage.objects; perform public.found_it_create('Others', 'Zed');
   perform pg_temp.fails(format('select public.found_it_add(%L, array[''x''])', (select v from t where k='place')), 'not found');
   perform pg_temp.fails(format('select public.found_it_place(%L, ''x'', '''')', (select v from t where k='place')), 'not found');
+  perform pg_temp.fails(format('select public.found_it_join_places(%L, %L)', (select v from t where k='place'), public.found_it_place(null, 'Mine', '')), 'not found');
   perform public.found_it_place_delete((select v from t where k='place')::uuid);
 end $$;
 select pg_temp.fails(format($q$ insert into storage.objects (bucket_id,name) values ('found-it','%s/22222222-2222-2222-2222-222222222222.jpg') $q$, (select v from t where k='fam')), 'row-level');

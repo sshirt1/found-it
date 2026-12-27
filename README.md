@@ -7,5 +7,8 @@ Remember where things are at home: search "ice skates", see the shelf, tap for a
 - No emails or passwords: each device makes its own sign-in, and a family is opened with its 8-character code. The code is the key.
 - Photos: one per place, shrunk to under about 190 KB on the device (which also removes location data), in a private bucket only the family can open. The full photo loads only when tapped and is then kept on the device. Limits are in `found_it.lim()`: 150 photos a family, and no new photos once every app in the project together holds 700 MB of the free 1 GB.
 - 🎤 Say a list: the browser's own speech service (free, nothing recorded or stored here) turns talking into words; `list.js` sorts the words into rooms, spots ("Left top shelf", "Dresser, top drawer", "Shelf 2") and things. Browsers with no speech service show a box for the keyboard's microphone. Nothing is saved until the person has looked over the list. A spot is just the place's `spot` text, so there's no extra table.
+- 🎤 in the search box: a spoken question ("where are the ice skates?", "what's in the garage?", `askFor()` in `list.js`) is answered on the screen and out loud.
+- Labels (`#labels`): 2 × 4 inch, ten to a page (Avery 5163). `qr.js` makes the code, a link to `#place-<id>`; it holds no family code, so a stranger who scans one sees nothing.
+- A bin's spot is its name, then its shelf ("Blue bin, left top shelf"): `holder()` tells them apart when a whole bin moves.
 - Tests: `node test/list.test.mjs` (the speech sorter; add any sentence that came out wrong), `bash test/run.sh` (database, needs Postgres 16), `node test/search.test.mjs`.
 - After changing a file, raise the number in `CACHE` in `sw.js`.

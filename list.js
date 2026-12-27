@@ -44,7 +44,7 @@ function reader(w) {
       if (num && (!pos || !['shelves', 'box', 'bins', 'drawers'].includes(f[k])) && !(HOLD.has(f[num.end]))) return { end: num.end, spot: `${head} ${num.v}`, strong: true };
       if (pos) { let e = k + 1; if (!stop(w[k])) { if (['down', 'up'].includes(f[e])) e++; else if (f[e] === 'from' && f[e + 1] === 'the' && ['top', 'bottom'].includes(f[e + 2])) e += 3; } const tail = e > k + 1 && !(f[k + 1] === 'down') && f[i] !== 'next' ? ' ' + bare(w.slice(k + 1, e).join(' ')) : ''; return { end: e, spot: head + tail, strong: true }; }
     }
-    if (prep) for (let j = i; j < Math.min(n, i + 3); j++) { if (ROOM.has(f[j]) && !WEAK.has(f[j])) return null; if (WEAK.has(f[j])) return { end: j + 1, spot: bare(w.slice(i, j + 1).join(' ')) }; if (stop(w[j])) break; }
+    for (let j = i; j < Math.min(n, i + 3); j++) { if (ROOM.has(f[j]) && !WEAK.has(f[j])) return null; if (WEAK.has(f[j]) && (prep || /:$/.test(w[j]))) return { end: j + 1, spot: bare(w.slice(i, j + 1).join(' ')) }; if (stop(w[j])) break; }
     return null;
   }
   // everything that says where, starting at word i: room, furniture and spot in any order
@@ -108,6 +108,7 @@ export function matchPlace(places, room, spot) {
   const said = bits(room + ' ' + spot); if (!said.length) return null;
   const all = places.map((p) => ({ p, w: bits(p.room + ' ' + p.spot) }));
   const same = all.filter(({ w }) => w.length === said.length && said.every((x) => w.includes(x))); if (same.length) return same[0].p;
+  const h = holder(spot); if (h.name && room) { const k = flat(h.name), at = places.filter((p) => flat(p.room) === flat(room) && flat(holder(p.spot).name) === k); if (at.length === 1) return at[0]; } // "blue bin" finds "Blue bin, left top shelf"
   return null;
 }
 
@@ -166,4 +167,20 @@ export function spotOrder(a, b) {
   const col = (s) => (/\bleft\b/.test(s) ? 1 : /\b(center|centre)\b/.test(s) ? 2 : /\bright\b/.test(s) ? 3 : 0), row = (s) => { const i = ['top', 'upper', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'middle', 'lower', 'bottom'].findIndex((x) => new RegExp('\\b' + x + '\\b').test(s)); return i < 0 ? (/\d/.test(s) ? 3 : -1) : i; };
   const x = flat(a), y = flat(b), base = (s) => s.replace(/\b(left|center|centre|right|top|upper|middle|lower|bottom|first|second|third|fourth|fifth|sixth|seventh|eighth|\d+)\b/g, '').replace(/\s+/g, ' ').trim();
   return base(x).localeCompare(base(y)) || col(x) - col(y) || row(x) - row(y) || x.localeCompare(y, undefined, { numeric: true });
+}
+
+// A bin or a box has a name of its own and sits somewhere: "Left shelf, blue bin" → { name: 'Blue bin', rest: 'Left shelf' }
+export function holder(spot) {
+  const parts = String(spot || '').split(',').map((x) => x.trim()).filter(Boolean), i = parts.findIndex((x) => /\b(bin|box|tote|crate|basket|bag|chest|suitcase|tub|container|bucket|trunk|case)(\s+\d+)?$/i.test(x));
+  return i < 0 ? { name: '', rest: parts.join(', ') } : { name: cap(parts[i]), rest: cap(parts.filter((_, j) => j !== i).join(', ')) };
+}
+// ---- questions ---- "hey, where did we put the ice skates?" → { thing: 'ice skates' }, "what's in the garage?" → { room: 'Garage', spot: '' }
+const POLITE = /^(?:(?:hey|hi|ok|okay|um+|uh+|so|please|found it|can you|could you|do you know|i need to know|tell me|show me|i need|i want|i'm looking for|we're looking for|looking for|look for|search for|find me|find)[,.]?\s+)+/i;
+export function askFor(text) {
+  let t = String(text || '').replace(/[’`]/g, "'").replace(/[?!.]+\s*$/, '').trim(); const full = t; t = t.replace(POLITE, '');
+  const what = /^(?:what's|what is|what are|what do (?:we|i) (?:have|keep)|what did (?:we|i) put|whats|list|everything|what's all)\s+(?:everything |all |the stuff |stored |kept )*((?:in|on|inside|under|at)\s+.+)$/i.exec(t);
+  if (what) { const w = what[1].replace(/^(\w+)\s+(?!the |my |our )/i, '$1 the '), p = readList(w).at; if (p.room || p.spot) return { room: p.room || '', spot: spotName(p) }; }
+  const q = t.replace(/^(?:where(?:'s| is| are| was| were|'d| did| do| would| can| could)?|wheres|who has|who's got|who borrowed|who did (?:we|i) lend|did (?:we|i) lend|do (?:we|i) (?:still )?(?:have|own)|have (?:we|i) got|is there|are there|which (?:shelf|bin|drawer|room) (?:has|is|are))\s+/i, '');
+  if (q === t && t === full) return { thing: t };
+  return { thing: q.replace(/^(?:(?:we|i|you|they|mom|dad)\s+)?(?:(?:put|leave|left|keep|store|stored|stash|find|move|last put)\s+)?/i, '').replace(/^(?:(?:the|my|our|a|an|any|some|all|of|those|that|these)\s+)+/i, '').replace(/\s+(?:at|now|right now|please|located|kept|stored|put|go|anywhere|somewhere|again|to)$/i, '').trim() };
 }
