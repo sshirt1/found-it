@@ -126,7 +126,7 @@ function results() {
   const said = askFor(q); if (said.room || said.spot) { const ps = placesFor(said); if (ps.length) return ps.length > 1 ? `<ul class="list two">${ps.map(placeRow).join('')}</ul>` : `<ul class="list two">${ps.map(placeRow).join('')}</ul><ul class="list" style="margin-top:10px">${inside(ps[0].id).map((i) => itemRow(i, false)).join('')}</ul>`; }
   const hit = searchItems(D, said.thing || q);
   if (!hit.items.length && !hit.places.length) return `<div class="empty"><h2>No “${esc(q.trim())}” saved</h2><p>Try a shorter word, or save where it is now.</p><div class="row" style="justify-content:center"><button class="alt" data-new="${esc(q.trim())}" style="flex:0 1 auto">Add “${esc(q.trim())}”</button></div></div>`;
-  return `${hit.items.length ? `<ul class="list">${hit.items.slice(0, 40).map((i) => itemRow(i)).join('')}</ul>` : ''}${hit.places.length ? `<h2 class="lab">Places</h2><ul class="list two">${hit.places.slice(0, 10).map(placeRow).join('')}</ul>` : ''}`;
+  return `${hit.loose > 1 ? `<p class="hint">No “${esc(q.trim())}” saved. These are spelled almost the same:</p>` : ''}${hit.items.length ? `<ul class="list">${hit.items.slice(0, 40).map((i) => itemRow(i)).join('')}</ul>` : ''}${hit.places.length ? `<h2 class="lab">Places</h2><ul class="list two">${hit.places.slice(0, 10).map(placeRow).join('')}</ul>` : ''}`;
 }
 function render() {
   const w = where(), app = $('app');

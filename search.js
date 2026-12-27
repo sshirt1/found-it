@@ -9,13 +9,20 @@ function near(a, b) {
   const A = a.slice(i), B = b.slice(i);
   return A.slice(1) === B.slice(1) || A.slice(1) === B || A === B.slice(1) || (A[0] === B[1] && A[1] === B[0] && A.slice(2) === B.slice(2));
 }
-function score(words, hay) {
+// How well one word fits: a whole word 10, the start of one 7, the end of one 5 ("board" in "skateboard").
+// loose 1 also takes letters inside a word, loose 2 a small typo.
+function fit(w, h, loose) {
+  const s = stem(w), t = stem(h);
+  if (h === w || t === s) return 10;
+  if (h.startsWith(w) || t.startsWith(s)) return 7;
+  if (s.length > 3 && t.endsWith(s)) return 5;
+  if (loose > 0 && w.length > 2 && h.includes(w)) return 4;
+  if (loose > 1 && s.length > 3 && near(s, t)) return 3;
+  return loose > 1 && s.length > 4 && near(s, t.slice(0, s.length)) ? 2 : 0;
+}
+function score(words, hay, loose = 0) {
   let total = 0;
-  for (const w of words) {
-    let best = 0; const s = stem(w);
-    for (const h of hay) { const t = stem(h); best = Math.max(best, h === w || t === s ? 10 : h.startsWith(w) || t.startsWith(s) ? 7 : w.length > 2 && h.includes(w) ? 4 : s.length > 3 && near(s, t) ? 3 : s.length > 4 && near(s, t.slice(0, s.length)) ? 2 : 0); }
-    if (!best) return 0; total += best;
-  }
+  for (const w of words) { const best = Math.max(0, ...hay.map((h) => fit(w, h, loose))); if (!best) return 0; total += best; }
   return total;
 }
 export function searchItems(D, q) {
@@ -23,11 +30,16 @@ export function searchItems(D, q) {
   if (!words.length) return { items: [], places: [] };
   const placeOf = new Map(D.places.map((p) => [p.id, p]));
   const rank = (list, f) => list.map((x) => [f(x), x]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).map(([, x]) => x);
-  return {
-    // the name counts most; the note and the place's name help too ("skates garage")
-    items: rank(D.items, (i) => { const p = placeOf.get(i.place), n = norm(i.name).split(' '), who = norm(i.info?.by).split(' '), all = [...n, ...who, ...norm(i.note).split(' '), ...norm(p?.room + ' ' + p?.spot).split(' ')]; const own = [...n, ...who, ...norm(i.note).split(' ')]; if (!words.some((w) => score([w], own))) return 0; return score(words, n) * 3 || score(words, all); }),
-    places: rank(D.places, (p) => score(words, norm(p.room + ' ' + p.spot).split(' '))),
-  };
+  // Real matches only. Looser ones come up when there is no real one, so "paint" doesn't bring "pants" but "piant" still finds paint.
+  for (const loose of [0, 1, 2]) {
+    const r = {
+      // the name counts most; the note and the place's name help too ("skates garage"). A typo is never matched in a note, where nobody would see why.
+      items: rank(D.items, (i) => { const p = placeOf.get(i.place), n = norm(i.name).split(' '), own = [...n, ...norm(i.info?.by).split(' '), ...(loose > 1 ? [] : norm(i.note).split(' '))], all = [...own, ...norm(p?.room + ' ' + p?.spot).split(' ')]; if (!words.some((w) => score([w], own, loose))) return 0; return score(words, n, loose) * 3 || score(words, all, loose); }),
+      places: rank(D.places, (p) => score(words, norm(p.room + ' ' + p.spot).split(' '), loose)),
+    };
+    if (r.items.length || r.places.length) return { ...r, loose };
+  }
+  return { items: [], places: [], loose: 0 };
 }
 
 // For spoken questions: if every word together finds nothing ("the ice skates for the kids"), let go of the least useful words.
