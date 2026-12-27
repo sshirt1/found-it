@@ -12,7 +12,8 @@ export function alike(read, title) {
   const [s, l] = a.length < b.length ? [a, b] : [b, a], inn = s.length >= 6 ? (1 - far(s, l, true) / s.length) * (0.62 + 0.36 * s.length / l.length) : 0; return Math.max(all, inn);
 }
 const GP = GAMES.map((g) => [g, plain(g.replace(/^the /i, ''))]);
-export function gameLike(read) { let best = null; const r = String(read).replace(/\b(the|game of|board game|card game|game)\b/gi, ' '); if (plain(r).length < 3) return null; for (const [g, p] of GP) { const s = p === plain(r) || p === plain(read) ? 1 : p.length < 5 || plain(r).length < 5 ? 0 : alike(r, p); if (s > (best?.score || 0)) best = { name: g, score: s }; } return best && best.score >= 0.78 ? best : null; }
+const GENERIC = new Set('strategy party family classic edition deluxe players adult kids travel junior original memory cards dice trivia puzzle word words'.split(' ').filter((w) => w !== 'memory')); // printed on every box
+export function gameLike(read) { let best = null; const r = String(read).replace(/\b(the|game of|board game|card game|game)\b/gi, ' '); if (plain(r).length < 3 || GENERIC.has(plain(r))) return null; for (const [g, p] of GP) { const s = p === plain(r) || p === plain(read) ? 1 : p.length < 5 || plain(r).length < 5 ? 0 : alike(r, p); if (s > (best?.score || 0)) best = { name: g, score: s }; } return best && best.score >= 0.78 ? best : null; }
 // ---- the reader's letters, made readable ---- "DA v e BARRY" → "Dave Barry"; other alphabets it wasn't asked for go
 export function tidy(s) {
   let t = String(s || '').replace(/[^\p{Script=Latin}\p{Script=Hebrew}\d\s!?'’&:.,\-+()/]/gu, ' ').replace(/\s+/g, ' ').trim(); const w = t.split(' '), out = []; // single letters in a row were one word

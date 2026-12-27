@@ -1,6 +1,6 @@
 import assert from 'node:assert'; import { alike, gameLike, tidy, titleish, pickBook, sortTitles } from '../books.js';
 for (const [r, g] of [['Rack-0', 'Rack-O'], ['Tshirt', 'The T-Shirt Game'], ['Anomia', 'Anomia'], ['PANDEMIC', 'Pandemic'], ['Pass word', 'Password'], ['Concept', 'Concept'], ['Qwirk1e', 'Qwirkle'], ['Scatergories', 'Scattergories'], ['THINK N SYNC', "Think 'n Sync"], ['the game of Scattergories', 'Scattergories']]) assert.equal(gameLike(r)?.name, g, r);
-for (const r of ['Party', 'imoe', 'Thin', 'Edition', 'Dave Barry', 'Insane City', 'Crown', 'Life']) assert.equal(gameLike(r), null, r);
+for (const r of ['Party', 'Strategy Game', 'imoe', 'Thin', 'Edition', 'Dave Barry', 'Insane City', 'Crown', 'Life']) assert.equal(gameLike(r), null, r);
 assert.equal(tidy('DA v e BARRY'), 'Dave Barry'); assert.equal(tidy('imoe通'), 'Imoe'); assert.equal(tidy("Jav e Barry INSAN E CITY 北調").includes('北'), false); assert.equal(tidy('A Wrinkle in Time'), 'A Wrinkle in Time'); assert.equal(tidy('I SPY'), 'I Spy');
 for (const s of ['Life', 'Crown', 'Tas', 'Vitz', 'Vell', 'New York Times', 'Edition']) assert.equal(titleish(s), false, s); assert.ok(titleish('Turns 40 Again'));
 // the scraps a real shelf gave, against an author's books
