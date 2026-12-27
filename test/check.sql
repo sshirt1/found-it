@@ -139,8 +139,33 @@ do $$ declare a jsonb; f text; m text; m2 text; pl uuid; q jsonb := '[[0.1,0.1],
 end $$;
 set t.uid = '00000000-0000-0000-0000-000000000002'; do $$ begin assert not public.found_it_photo_free((select name from storage.objects limit 1)) or (select count(*) from storage.objects) = 0; end $$;
 set t.uid = '00000000-0000-0000-0000-000000000004'; do $$ begin perform public.found_it_map('clear', '', '{}'); delete from storage.objects where bucket_id = 'found-it'; assert (select count(*) from storage.objects) = 0; perform public.found_it_manage('delete'); end $$;
+-- Claude's connector: looks, marks and adds, only with the secret address, and its work can be taken back
+set t.uid = '00000000-0000-0000-0000-000000000005';
+do $$ declare a jsonb; f text; m text; sh text; key text; b jsonb; ph text := '44444444-4444-4444-4444-444444444444.jpg'; pt text := '55555555-5555-5555-5555-555555555555.jpg'; begin
+  a := public.found_it_create('Con', 'Lee'); f := a->'family'->>'id'; perform public.found_it_house('rooms', '', '["Den"]'); key := public.found_it_key('get'); assert key = public.found_it_key('get') and length(key) = 48; insert into t values ('key', key);
+  insert into storage.objects (bucket_id, name, metadata) values ('found-it', f || '/' || ph, '{"size":1}'), ('found-it', f || '/' || pt, '{"size":1}');
+  m := public.found_it_map('save', 'Den', jsonb_build_object('name', 'Wall', 'photo', ph, 'w', 10, 'h', 9, 'marks', '[]'::jsonb)); sh := public.found_it_shot('add', jsonb_build_object('room', 'Den', 'map', m, 'parts', jsonb_build_array(pt)))#>>'{}'; insert into t values ('sh', sh);
+  assert not public.found_it_photo_free(f || '/' || pt); perform pg_temp.fails('select public.found_it_claude(''x'', ''home'', ''{}'')', 'permission denied'); perform public.found_it_add(public.found_it_place(null, 'Den', 'Rack, shelf 1'), array['Risk']);
+end $$;
+reset role; grant select on t to service_role; set t.uid = ''; set role service_role;
+do $$ declare key text := (select v from t where k = 'key'); sh text := (select v from t where k = 'sh'); r jsonb; begin
+  perform pg_temp.fails('select public.found_it_claude(''nope'', ''home'', ''{}'')', 'no family'); assert public.found_it_claude(key, 'home', '{}')->'rooms'->0->>'waiting' = '1'; assert public.found_it_claude(key, 'file', jsonb_build_object('photo', sh))->>'path' like '%55555.jpg';
+  assert public.found_it_claude(key, 'mark', jsonb_build_object('photo', sh, 'marks', '[{"s":"Rack, shelf 1","k":"shelf","q":[[0,0],[1,0],[1,1],[0,1]]}]'::jsonb))->>'marks' = '1';
+  assert public.found_it_claude(key, 'mark', jsonb_build_object('photo', sh, 'marks', '[{"s":"rack, shelf 1","k":"shelf","q":[[0,0],[1,0],[1,1],[0,1]]},{"s":"Bin","k":"bin","q":[[0,0],[1,0],[1,1],[0,1]]}]'::jsonb))->>'marks' = '2';
+  r := public.found_it_claude(key, 'put', jsonb_build_object('room', 'den', 'places', '[{"place":"rack, shelf 1","things":[{"name":"Risk","kind":"game"},{"name":"Risk","kind":"game"},{"name":"Emma","kind":"book","author":"Jane Austen","unsure":true}]},{"place":"Bin","things":[]}]'::jsonb, 'done', jsonb_build_array(sh)));
+  assert r->>'added' = '2' and r->>'already' = '1' and r->>'waiting' = '0' and jsonb_array_length(r->'files') = 1, r::text; assert public.found_it_claude(key, 'find', '{"text":"austen"}')->0->>'place' = 'Rack, shelf 1';
+  assert jsonb_array_length(public.found_it_claude(key, 'room', '{"room":"Den"}')->'places'->0->'things') = 3; r := public.found_it_claude(key, 'change', '{"room":"Den","changes":[{"thing":"emma","place":"Rack, shelf 1","new_name":"Emma!","new_place":"bin","sure":true},{"thing":"Nope","place":"Bin"},{"thing":"Risk","place":"Rack, shelf 1","not_seen":true}]}'); assert r->>'changed' = '2' and r->'not_found' = '["Nope"]', r::text; assert public.found_it_claude(key, 'find', '{"text":"emma"}')->0->>'place' = 'Bin';
+  perform pg_temp.fails(format('select public.found_it_claude(%L, ''put'', ''{"room":"Moon"}'')', key), 'no room');
+end $$;
+reset role; set t.uid = '00000000-0000-0000-0000-000000000005'; set role authenticated;
+do $$ declare a jsonb := public.found_it_all(); k text; begin
+  assert exists (select 1 from jsonb_array_elements(a->'items') i where i->'info'->>'gone' = 'true'); assert public.found_it_undo((select (l->>'id')::uuid from jsonb_array_elements(a->'log') l where l->>'what' like 'changed%')) = 2; a := public.found_it_all();
+  assert (select i->'info'->>'unsure' from jsonb_array_elements(a->'items') i where i->>'name' = 'Emma') = 'true' and (a->'shots'->0->>'done')::boolean and (a->'claude'->>'on')::boolean; assert public.found_it_photo_free((a->'family'->>'id') || '/55555555-5555-5555-5555-555555555555.jpg');
+  assert public.found_it_undo((select (l->>'id')::uuid from jsonb_array_elements(a->'log') l where l->>'n' = '2')) = 2; assert jsonb_array_length(public.found_it_all()->'items') = 1;
+  k := public.found_it_key('get'); perform public.found_it_manage('code'); assert k <> public.found_it_key('get'); assert public.found_it_key('off') is null; perform public.found_it_map('clear', '', '{}'); delete from storage.objects where bucket_id = 'found-it'; assert (select count(*) from storage.objects) = 0; perform public.found_it_manage('delete');
+end $$;
 -- full
-reset role; insert into storage.objects (bucket_id, name, metadata) values ('photos', 'big', '{"size":700000000}'); set role authenticated;
+reset role; insert into storage.objects (bucket_id, name, metadata) values ('photos', 'big', '{"size":850000000}'); set role authenticated;
 set t.uid = '00000000-0000-0000-0000-000000000002';
 do $$ begin assert public.found_it_room() = 'all'; assert not public.found_it_photo_ok((public.found_it_all()->'family'->>'id') || '/22222222-2222-2222-2222-222222222222.jpg', true); end $$;
 set role anon; select pg_temp.fails('select public.found_it_all()', 'permission denied');

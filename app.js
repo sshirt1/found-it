@@ -4,6 +4,7 @@ import { qrSVG } from './qr.js';
 import { cap, low, the, KINDS, kindOf, parts, partHint, splitSpot, spotOf, copies, readHouse, rows, shortName, cellsOf, kindsOf, shelvesIn, cabinetOf, marksOf, markAt, mapFurniture } from './house.js';
 import * as PM from './photomap.js';
 import * as LB from './library.js';
+import * as FL from './fill.js';
 import { flatten, readCorners, readWhole } from './photo.js';
 import { readTitles, closeReader } from './titles.js';
 import { readList, joinHeard, matchPlace, spotName, spotOrder, holder, askFor } from './list.js';
@@ -30,7 +31,7 @@ const day = (t) => { const d = new Date(t); return d.toLocaleDateString(undefine
 
 // ---- talking to the server ----
 const SAY = [[/failed to fetch|network|load failed/i, 'No connection right now. Try again when you\'re back online.'], [/too many tries/, 'Too many wrong codes. Try again in an hour.'], [/family is full/, 'That family already has 20 people.'],
-  [/too many places/, 'You\'ve reached 300 places. Delete one to add more.'], [/too many things/, 'You\'ve reached 3,000 things. Delete some to add more.'], [/not found/, 'Someone in your family just deleted that.'], [/no family/, 'You\'re no longer in this family.'], [/rate limit/i, 'Too many new people from here at once. Try again in a little while.'], [/same name/, 'That name is already taken.'], [/too many maps/, 'This room has 12 photos already. Delete one first.'], [/bad closet/, 'A closet can only go inside a room.'], [/bad (piece|room)/, 'That name can\'t be used. Try another one.'], [/owner only/, 'Only the person who runs the family can do that.']];
+  [/too many places/, 'You\'ve reached 1,000 places. Delete one to add more.'], [/too many things/, 'You\'ve reached 10,000 things. Delete some to add more.'], [/not found/, 'Someone in your family just deleted that.'], [/no family/, 'You\'re no longer in this family.'], [/rate limit/i, 'Too many new people from here at once. Try again in a little while.'], [/same name/, 'That name is already taken.'], [/too many maps/, 'This room has 30 photos already. Delete one first.'], [/bad closet/, 'A closet can only go inside a room.'], [/bad (piece|room)/, 'That name can\'t be used. Try another one.'], [/owner only/, 'Only the person who runs the family can do that.']];
 const friendly = (e) => { const m = e?.message || String(e); return (SAY.find(([r]) => r.test(m)) || [0, 'That didn\'t work. Please try again.'])[1]; };
 async function rpc(fn, args) { const { data, error } = await sb.rpc('found_it_' + fn, args); if (error) throw error; return data; }
 // Each device makes its own sign-in by itself, so nobody needs an email or a password.
@@ -53,20 +54,23 @@ async function act(fn, done) {
   if (busy) return false; busy = true; document.body.style.cursor = 'progress';
   try { await fn(); await load(); if (done) toast(done); return true; } catch (e) { console.warn(e); toast(friendly(e)); return false; } finally { busy = false; document.body.style.cursor = ''; }
 }
-let tt; function toast(t) { // shown on top of an open pop-up too
+let tt; function toast(t, ms = 3200) { // shown on top of an open pop-up too
   const el = $('toast'), up = 'popover' in el; if (up) { el.popover = 'manual'; try { el.hidePopover(); } catch (e) { /* */ } } el.textContent = t; el.hidden = false; if (up) try { el.showPopover(); } catch (e) { /* */ }
-  clearTimeout(tt); tt = setTimeout(() => { if (up) try { el.hidePopover(); } catch (e) { /* */ } el.hidden = true; }, 3200);
+  clearTimeout(tt); tt = setTimeout(() => { if (up) try { el.hidePopover(); } catch (e) { /* */ } el.hidden = true; }, ms);
 }
 
 // ---- photos: made small here (no location data is kept), one per place ----
+// At once: toBlob() waits for a quiet moment, and a busy page may not have one for many seconds
+const toJpeg = (c, q) => { const t = atob(c.toDataURL('image/jpeg', q).split(',')[1]), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); return new Blob([a], { type: 'image/jpeg' }); };
 async function shrink(file, big = false) { // big: a map, where small things have to be seen
   const url = URL.createObjectURL(file);
   try {
     const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('photo')); img.src = url; });
-    const draw = (max, w, h) => { const c = document.createElement('canvas'); const k = Math.min(1, max / Math.max(w, h)); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height); return c; };
-    let blob; for (const [max, ql] of big ? [[1800, 0.7], [1600, 0.62], [1600, 0.5], [1280, 0.5], [1024, 0.45]] : [[1280, 0.72], [1280, 0.55], [1024, 0.5], [800, 0.45]]) { const c = draw(max, img.naturalWidth, img.naturalHeight); blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', ql)); if (blob && blob.size <= (big ? 340000 : 190000)) break; }
+    const K = Math.min(1, (big ? 2600 : 1600) / Math.max(img.naturalWidth, img.naturalHeight)), one = document.createElement('canvas'); one.width = Math.round(img.naturalWidth * K); one.height = Math.round(img.naturalHeight * K); one.getContext('2d').drawImage(img, 0, 0, one.width, one.height); // opened once, copied from there
+    const draw = (max, w, h) => { const c = document.createElement('canvas'); const k = Math.min(1, max / Math.max(w, h)); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(one, 0, 0, c.width, c.height); return c; };
+    let blob; for (const [max, ql] of big ? [[2600, 0.82], [2600, 0.7], [2200, 0.65], [1800, 0.6], [1400, 0.5]] : [[1600, 0.78], [1600, 0.65], [1280, 0.6], [1024, 0.5]]) { const c = draw(max, img.naturalWidth, img.naturalHeight); blob = toJpeg(c, ql); if (blob && blob.size <= (big ? 950000 : 420000)) break; }
     let thumb = ''; for (const [max, ql] of [[200, 0.6], [160, 0.5], [110, 0.4]]) { thumb = draw(max, img.naturalWidth, img.naturalHeight).toDataURL('image/jpeg', ql); if (thumb.length <= 9000) break; }
-    if (!blob || blob.size > 390000) throw new Error('photo');
+    if (!blob || blob.size > 1400000) throw new Error('photo');
     return { blob, thumb };
   } finally { URL.revokeObjectURL(url); }
 }
@@ -79,6 +83,7 @@ async function sendPhoto(ph) {
   const n = crypto.randomUUID() + '.jpg', { error } = await bucket().upload(pathOf(n), ph.blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
   if (error) throw error; await keep(n, ph.blob); return n;
 }
+async function sendPart(blob) { const n = crypto.randomUUID() + '.jpg', { error } = await bucket().upload(pathOf(n), blob, { contentType: 'image/jpeg', cacheControl: '3600' }); if (error) throw error; return n; } // for Claude to read, not kept on this device
 async function dropPhotos(names) { names = names.filter(Boolean); if (!names.length) return; try { await bucket().remove(names.map(pathOf)); const c = await caches.open('found-it-photos'); for (const n of names) await c.delete('./photo/' + n); } catch (e) { /* tidy() gets it later */ } }
 async function keep(n, blob) { try { (await caches.open('found-it-photos')).put('./photo/' + n, new Response(blob)); } catch (e) { /* */ } }
 // A photo is downloaded once and then kept on this device.
@@ -89,9 +94,10 @@ async function fullPhoto(n) {
 // Now and then: delete stored photos that no place uses any more (say, a phone that lost its signal halfway).
 async function tidy() {
   if (!D || offline || Date.now() - (get('foundIt.tidy') || 0) < 7 * 864e5) return; put('foundIt.tidy', Date.now());
-  const { data } = await bucket().list(D.family.id, { limit: 400 }); const used = new Set([...D.places.map((p) => p.photo), ...mapPhotos()]);
+  const { data } = await bucket().list(D.family.id, { limit: 1100 }); const used = new Set([...D.places.map((p) => p.photo), ...mapPhotos(), ...FL.shotFiles()]);
   const old = (data || []).filter((f) => !used.has(f.name) && Date.now() - new Date(f.created_at) > 864e5).map((f) => f.name); if (old.length) dropPhotos(old);
 }
+const chooseMany = (which) => new Promise((ok) => { const i = $(which); i.value = ''; i.onchange = () => ok([...i.files].slice(0, 20)); i.click(); });
 function choose(which) { return new Promise((ok) => { const i = $(which); i.value = ''; i.onchange = () => ok(i.files[0] || null); i.click(); }); }
 
 // ---- pages ----
@@ -129,6 +135,8 @@ function render() {
   if (w.startsWith('room-')) { const x = curRoom(); if (x) return roomPage(x, w.includes('~') ? decodeURIComponent(w.split('~')[1]) : ''); }
   if (w === 'mark') { if (PM.marking()) return PM.markPage(); history.replaceState(null, '', '#rooms'); return roomsPage(); }
   if (w === 'books' || w === 'games') return LB.page(w.slice(0, -1)); LB.leavePage(); if (w === 'bring') return LB.bringPage();
+  if (w.startsWith('fill-')) { const x = roomNamed(decodeURIComponent(w.slice(5))); if (x) return FL.page(x.name); }
+  if (w === 'check') return FL.checkPage(); if (w === 'connect') return FL.connectPage();
   if (w === 'arrange') return arrangePage(); if (w === 'shape') { if (B) return shapePage(); history.replaceState(null, '', '#rooms'); return roomsPage(); }
   if (w.startsWith('place-') && place(w.slice(6))) {
     const p = place(w.slice(6)), things = inside(p.id);
@@ -152,12 +160,13 @@ function render() {
   return undefined;
 }
 function family() {
-  const f = D.family, n = D.places.filter((p) => p.photo).length + mapPhotos().length, code = f.code.slice(0, 4) + '-' + f.code.slice(4);
+  const f = D.family, n = D.places.filter((p) => p.photo).length + mapPhotos().length + FL.shotFiles().length, code = f.code.slice(0, 4) + '-' + f.code.slice(4);
   $('app').innerHTML = hero(esc(f.name), `${D.members.length === 1 ? 'Just you so far' : D.members.length + ' people'}`, '/') + `<main class="wrap">
     <div class="card" style="margin-top:0"><h2 style="font-size:21px">Invite someone</h2><p class="hint">Anyone with this code can see and change everything here, so only give it to people you live with.</p><div class="code">${code}</div><div class="row"><button class="go" data-invite>Send an invite</button><button class="alt" data-copy>Copy the link</button></div>
       <p class="hint" style="margin-top:12px">Write the code down somewhere safe. It's also how you get back in on a new phone.</p></div>
     <div class="card"><h2 style="font-size:21px">People</h2>${D.members.map((m) => `<div class="tight"><span class="t">${esc(m.name)}${m.me ? ' (you)' : ''}${m.owner ? '<span>Runs this family</span>' : ''}</span>${f.mine && !m.me ? `<button class="link warn" data-out="${m.id}" data-name="${esc(m.name)}">Take out</button>` : ''}</div>`).join('')}</div>
-    <div class="card"><h2 style="font-size:21px">Photos</h2><div class="meter"><i style="width:${Math.min(100, n / D.photoLimit * 100)}%"></i></div><p class="hint">${n} of ${D.photoLimit} used. Photos are made small first, and only your family can open them.</p></div>
+    <div class="card"><h2 style="font-size:21px">Claude</h2><p class="hint">${D.claude?.on && D.claude?.at ? 'Connected. It can read your photos and save what\'s where.' : 'Connect it once, and it can read your photos and make the lists for you.'}</p><div class="row"><button class="${D.claude?.at ? 'alt' : 'go'}" data-go="connect">${D.claude?.at ? 'See the connection' : 'Connect Claude'}</button></div></div>
+    <div class="card"><h2 style="font-size:21px">Photos</h2><div class="meter"><i style="width:${Math.min(100, n / D.photoLimit * 100)}%"></i></div><p class="hint">${n} of ${D.photoLimit} used. Only your family can open them.</p></div>
     <div class="row">${f.mine ? '<button class="alt" data-rename>Rename the family</button><button class="alt" data-recode>Get a new code</button>' : ''}<button class="alt warn" data-leave>Leave this family</button>${f.mine ? '<button class="alt warn" data-wipe>Delete everything</button>' : ''}</div></main>`;
 }
 // ---- ask out loud ----
@@ -238,8 +247,9 @@ function drawShaped(f, o) {
 function drawPlace(p) { const seen = PM.whereView(roomNamed(p.room), p.spot); if (seen) return seen; const f = roomNamed(p.room)?.furn.find((x) => splitSpot([x], p.spot).piece); return f ? `<div class="shows"><div>${drawPiece(f, { rm: p.room, hit: p.spot })}<p>${esc(f.name)}</p></div></div>` : ''; }
 const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function roomsCard() {
+  const extra = FL.checkCard();
   const rs = roomList(), done = rs.filter((x) => x.done).length;
-  const nb = LB.shelfOf('book').length, ng = LB.shelfOf('game').length; return `<button class="card prog" data-go="rooms" style="margin-top:0"><b>🏠 Your house</b><span class="hint">${done === rs.length ? 'Every room is done!' : `${done} of ${many(rs.length, 'room')} done`}</span><span class="meter"><i style="width:${done / rs.length * 100}%"></i></span></button><div class="trio"><button class="alt" data-go="books">📚 Books${nb ? ` <i>${nb}</i>` : ''}</button><button class="alt" data-go="games">🎲 Games${ng ? ` <i>${ng}</i>` : ''}</button><button class="alt" data-go="bring">📋 Bring in a list</button></div>`;
+  const nb = LB.shelfOf('book').length, ng = LB.shelfOf('game').length; return `<button class="card prog" data-go="rooms" style="margin-top:0"><b>🏠 Your house</b><span class="hint">${done === rs.length ? 'Every room is done!' : `${done} of ${many(rs.length, 'room')} done`}</span><span class="meter"><i style="width:${done / rs.length * 100}%"></i></span></button><div class="trio"><button class="alt" data-go="books">📚 Books${nb ? ` <i>${nb}</i>` : ''}</button><button class="alt" data-go="games">🎲 Games${ng ? ` <i>${ng}</i>` : ''}</button><button class="alt" data-go="bring">📋 Bring in a list</button></div>${extra}`;
 }
 // The house from the outside with its front taken off: floors from the top down, each room with its furniture in it
 const ROOF = '<svg class="roof" viewBox="0 0 400 74" preserveAspectRatio="none" aria-hidden="true"><path d="M2 73 200 4l198 69z" fill="#c8553d" stroke="#1b2733" stroke-width="4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>';
@@ -279,8 +289,8 @@ function roomPage(x, hit = '') {
   const one = (f) => `<div class="stand">${drawPiece(f, { rm: x.name, tap: 'at', hit })}<button class="nm" data-piece="${esc(f.name)}">${esc(f.name)} <i>✎</i></button></div>`;
   const wall = ([k, n]) => { const fs = drawn.filter((f) => (f.wall || '') === k); if (!fs.length) return ''; const up = fs.filter((f) => f.up), down = fs.filter((f) => !f.up); return `<h2 class="lab">${drawn.some((f) => f.wall) || k ? n : 'Furniture'}</h2><div class="wall">${up.length ? `<div class="line high">${up.map(one).join('')}</div>` : ''}${down.length ? `<div class="line">${down.map(one).join('')}</div>` : ''}</div>`; }, maps = x.maps || [];
   $('app').innerHTML = hero(esc(x.in ? shortName(x) : x.name), [x.in, x.floor].filter(Boolean).map(esc).join(', '), x.in ? esc(roomLink(x.in)) : 'rooms') + `<main class="wrap"><button class="go" data-talkroom="${esc(x.name)}" style="width:100%">${ICON.mic} Say what's in here</button>
-    ${maps.length ? '<p class="hint" style="margin-top:12px">Tap a shelf or cabinet to see or add what\'s in it.</p>' + PM.mapCards(x, hit) : ''}
-    <div class="card snap"><b>${maps.length ? 'Another wall or corner?' : 'Take a photo of this room'}</b><p class="hint">${maps.length ? 'Add as many photos as you need: up high, down low, each wall.' : 'The photo becomes your map. Each shelf, cabinet and bin gets marked right where it is, and you tap the real one. Only your family can see it.'}</p><div class="row"><button class="${maps.length ? 'alt' : 'go'}" data-map="cam">Take a photo</button><button class="alt" data-map="lib">Choose a photo</button></div></div>
+    ${FL.roomCard(x)}${maps.length ? '<p class="hint" style="margin-top:12px">Tap a shelf or cabinet to see or add what\'s in it.</p>' + PM.mapCards(x, hit) : ''}
+    <div class="card snap"><b>${maps.length ? 'Mark another photo yourself' : 'Or mark a photo yourself'}</b><p class="hint">${maps.length ? 'Add as many photos as you need: up high, down low, each wall.' : 'The photo becomes your map. Each shelf, cabinet and bin gets marked right where it is, and you tap the real one. Only your family can see it.'}</p><div class="row"><button class="alt" data-map="cam">Take a photo</button><button class="alt" data-map="lib">Choose a photo</button></div></div>
     ${drawn.length ? WALLS.map(wall).join('') : ''}
     <details class="noph"><summary>Without a photo</summary><div class="row" style="margin-top:4px"><button class="alt" data-newpiece>+ Add furniture or bins</button><button class="alt" data-saypieces>${ICON.mic} Say the furniture</button></div>
     <div class="row"><button class="alt" data-shape>${drawn.length > 1 ? 'Put pieces together, or build an armoire' : 'Build an armoire or closet system'}</button></div><div class="row"><button class="alt" data-snap="lib">Make a drawing from a photo</button></div><p class="hint" style="margin-top:8px">For a drawing, the photo is read on this device and isn't kept.</p></details>
@@ -857,7 +867,7 @@ function talk(pre = null, inRoom = '', inSpot = '') {
 }
 function itemForm(i) {
   const p = place(i.place);
-  const d = dlg(`${i.kind ? `<div class="bk">${LB.cover(i, 'large')}<div><h2>${esc(i.name)}</h2>${i.info?.by ? `<p class="hint">${esc(i.info.by)}</p>` : ''}${tag(p)}</div></div>` : `<h2>${esc(i.name)}</h2>${tag(p)}`}${lent(i)}${i.note ? `<p style="margin-top:8px">${esc(i.note)}</p>` : ''}<div style="margin-top:12px">${p.photo ? `<button class="photo" data-photo="${p.id}"><img class="blur" src="${esc(p.thumb || '')}" alt=""><span>Tap to see the photo</span></button>` : drawPlace(p)}</div>
+  const d = dlg(`${i.kind ? `<div class="bk">${LB.cover(i, 'large')}<div><h2>${esc(i.name)}</h2>${i.info?.by ? `<p class="hint">${esc(i.info.by)}</p>` : ''}${tag(p)}</div></div>` : `<h2>${esc(i.name)}</h2>${tag(p)}`}${lent(i)}${i.note ? `<p style="margin-top:8px">${esc(i.note)}</p>` : ''}${i.info?.unsure || i.info?.gone ? `<p class="hint" style="margin-top:8px">${i.info.gone ? 'Not in the newest photo of this place.' : 'Claude wasn\'t sure about this one.'}</p>` : ''}<div style="margin-top:12px">${p.photo ? `<button class="photo" data-photo="${p.id}"><img class="blur" src="${esc(p.thumb || '')}" alt=""><span>Tap to see the photo</span></button>` : drawPlace(p)}</div>
     <p class="hint" style="margin-top:10px">Saved ${day(i.at)}${i.by ? ` by ${esc(i.by)}` : ''}</p><div class="row"><button class="go" data-a="move">Move it</button><button class="alt" data-a="edit">Edit</button></div><div class="row"><button class="alt" data-a="map">Show me where</button><button class="alt" data-a="place">See everything there</button><button class="alt warn" data-a="del">Delete</button></div><div class="row">${i.kind === 'book' ? '<button class="alt" data-a="look">Look it up</button>' : ''}<button class="alt" data-a="${i.lent ? 'back' : 'lend'}">${i.lent ? 'It\'s back' : 'Lend it'}</button><button class="alt" data-a="x">Close</button></div>`);
   d.onclose = null;
   d.onclick = async (e) => {
@@ -867,7 +877,7 @@ function itemForm(i) {
     else if (a === 'back') { if (await act(() => rpc('lend', { p_id: i.id, p_to: '' }), `Good. It goes ${spoken(p)}.`)) { shut(); render(); } }
     else if (a === 'lend') { const who = await askText(`Who has “${i.name}”?`, '', 40, 'Save'); if (who && await act(() => rpc('lend', { p_id: i.id, p_to: who }), `Lent to ${who}`)) render(); }
     else if (a === 'look') { const b1 = await LB.choose(i); if (b1 && await act(async () => { if (b1.name !== i.name) await rpc('item', { p_id: i.id, p_place: i.place, p_name: b1.name, p_note: i.note }); await rpc('item_info', { p_id: i.id, p_kind: 'book', p_info: { by: b1.by, cover: b1.cover, seen: true } }); }, 'Saved')) render(); const now = D.items.find((x) => x.id === i.id); if (now) itemForm(now); }
-    else if (a === 'edit') { d.innerHTML = `<form><h2>Edit</h2><label for="en">What is it?</label><input class="f" id="en" maxlength="80" value="${esc(i.name)}"><label for="et">Note</label><input class="f" id="et" maxlength="200" value="${esc(i.note)}"><label for="ek">It's a</label><select class="f" id="ek">${[['', 'Thing'], ['book', 'Book'], ['game', 'Board game']].map(([k, n]) => `<option value="${k}" ${k === (i.kind || '') ? 'selected' : ''}>${n}</option>`).join('')}</select><label for="eb">Author <i>(books)</i></label><input class="f" id="eb" maxlength="120" value="${esc(i.info?.by || '')}"><div class="row"><button type="button" class="alt" data-a="x">Cancel</button><button class="go">Save</button></div></form>`; d.querySelector('form').onsubmit = async (x) => { x.preventDefault(); if (!$('en').value.trim()) return; const k = $('ek').value, info = k === 'book' ? { ...i.info, by: $('eb').value.trim(), ...($('en').value.trim() !== i.name ? { cover: 0, seen: false } : {}) } : {}; if (await act(async () => { await rpc('item', { p_id: i.id, p_place: i.place, p_name: $('en').value, p_note: $('et').value }); if (k !== (i.kind || '') || (k === 'book' && JSON.stringify(info) !== JSON.stringify(i.info || {}))) await rpc('item_info', { p_id: i.id, p_kind: k, p_info: info }); }, 'Saved')) { shut(); render(); } }; }
+    else if (a === 'edit') { d.innerHTML = `<form><h2>Edit</h2><label for="en">What is it?</label><input class="f" id="en" maxlength="80" value="${esc(i.name)}"><label for="et">Note</label><input class="f" id="et" maxlength="200" value="${esc(i.note)}"><label for="ek">It's a</label><select class="f" id="ek">${[['', 'Thing'], ['book', 'Book'], ['game', 'Board game']].map(([k, n]) => `<option value="${k}" ${k === (i.kind || '') ? 'selected' : ''}>${n}</option>`).join('')}</select><label for="eb">Author <i>(books)</i></label><input class="f" id="eb" maxlength="120" value="${esc(i.info?.by || '')}"><div class="row"><button type="button" class="alt" data-a="x">Cancel</button><button class="go">Save</button></div></form>`; d.querySelector('form').onsubmit = async (x) => { x.preventDefault(); if (!$('en').value.trim()) return; const k = $('ek').value, info = k === 'book' ? { ...i.info, unsure: false, gone: false, by: $('eb').value.trim(), ...($('en').value.trim() !== i.name ? { cover: 0, seen: false } : {}) } : {}; if (await act(async () => { await rpc('item', { p_id: i.id, p_place: i.place, p_name: $('en').value, p_note: $('et').value }); if (k !== (i.kind || '') || i.info?.unsure || i.info?.gone || (k === 'book' && JSON.stringify(info) !== JSON.stringify(i.info || {}))) await rpc('item_info', { p_id: i.id, p_kind: k, p_info: info }); }, 'Saved')) { shut(); render(); } }; }
     else if (a === 'move') {
       d.innerHTML = `<form><h2>Where is “${esc(i.name)}” now?</h2><div id="wb"></div><div class="row"><button type="button" class="alt" data-a="x">Cancel</button><button class="go">Move it</button></div></form>`; const wb = whereBox($('wb'), p.room, p.spot);
       d.querySelector('form').onsubmit = async (x) => { x.preventDefault(); const v = wb.get(); if (needRoom(v)) return; if (await act(async () => { const to = await placeAt(v.room, v.spot); await rpc('item', { p_id: i.id, p_place: to, p_name: i.name, p_note: i.note }); }, 'Moved')) { shut(); render(); } };
@@ -901,8 +911,8 @@ $('app').addEventListener('click', async (e) => {
   else if (s.out) { if (await ask(`Take out ${s.name}?`, 'They won\'t see your things any more. Get a new code too, or they can come back with the old one.', 'Take out')) if (await act(() => rpc('manage', { p_do: 'remove', p_arg: s.out }), 'Done')) render(); }
   else if ('rename' in s) { const v = await askText('Rename the family', D.family.name, 40, 'Save'); if (v && await act(() => rpc('manage', { p_do: 'rename', p_arg: v }), 'Saved')) render(); }
   else if ('recode' in s) { if (await ask('Get a new code?', 'The old code and invite links stop working. People already in stay in.', 'New code', false)) if (await act(() => rpc('manage', { p_do: 'code' }), 'New code is ready')) render(); }
-  else if ('leave' in s) { const last = D.members.length === 1; if (await ask('Leave this family?', last ? 'You\'re the only one here, so everything saved will be deleted for good.' : 'You can come back with the code.', last ? 'Leave and delete' : 'Leave')) { const ph = last ? [...D.places.map((p) => p.photo), ...mapPhotos()] : []; if (await act(async () => { if (last && mapPhotos().length) await rpc('map', { p_do: 'clear', p_room: '', p_arg: {} }); await dropPhotos(ph); await rpc('leave'); })) out(); } }
-  else if ('wipe' in s) { if (await ask('Delete everything?', `All ${D.items.length} things, every place and every photo, for the whole family. This can't be undone.`, 'Delete it all')) if (await act(async () => { const ph = [...D.places.map((p) => p.photo), ...mapPhotos()]; await rpc('map', { p_do: 'clear', p_room: '', p_arg: {} }); await dropPhotos(ph); await rpc('manage', { p_do: 'delete' }); }, 'Everything is deleted')) out(); }
+  else if ('leave' in s) { const last = D.members.length === 1; if (await ask('Leave this family?', last ? 'You\'re the only one here, so everything saved will be deleted for good.' : 'You can come back with the code.', last ? 'Leave and delete' : 'Leave')) { const ph = last ? [...D.places.map((p) => p.photo), ...mapPhotos(), ...FL.shotFiles()] : []; if (await act(async () => { if (last && (mapPhotos().length || FL.shotFiles().length)) await rpc('map', { p_do: 'clear', p_room: '', p_arg: {} }); await dropPhotos(ph); await rpc('leave'); })) out(); } }
+  else if ('wipe' in s) { if (await ask('Delete everything?', `All ${D.items.length} things, every place and every photo, for the whole family. This can't be undone.`, 'Delete it all')) if (await act(async () => { const ph = [...D.places.map((p) => p.photo), ...mapPhotos(), ...FL.shotFiles()]; await rpc('map', { p_do: 'clear', p_room: '', p_arg: {} }); await dropPhotos(ph); await rpc('manage', { p_do: 'delete' }); }, 'Everything is deleted')) out(); }
 });
 function out() { set(null); mode = ''; q = ''; history.replaceState(null, '', location.pathname); render(); }
 $('app').addEventListener('submit', async (e) => {
@@ -920,8 +930,8 @@ $('app').addEventListener('submit', async (e) => {
 });
 
 // ---- start ----
-const SHARED = { esc, ICON, D: () => D, offline: () => offline, place, label, tag, lent, many, hero, act, rpc, toast, dlg, shut, ask, askText, choose, shrink, sendPhoto, dropPhotos, fullPhoto, goTo, roomLink, roomNamed, roomText, houseList, within, placeAt, addForm, openMarks: PM.openMarks, namesAt: (rm, spot) => { const p = atSpot(rm, spot); return p ? inside(p.id).map((i) => i.name) : []; }, placesIn: (rm) => D.places.filter((p) => p.room.toLowerCase() === rm.toLowerCase() && p.spot).map((p) => p.spot), spotsIn: (rm) => { const x = roomNamed(rm); return [...new Set([...marksOf(x).map((k) => k.s), ...(x?.furn || []).filter((f) => !f.map).flatMap((f) => (parts(f).length ? parts(f).map((n) => spotOf(f.name, n)) : [f.name]))])]; }, pieceAt, drawPiece };
-PM.setup(SHARED); LB.setup(SHARED); PM.watchPhotos();
+const SHARED = { esc, ICON, D: () => D, offline: () => offline, place, label, tag, lent, many, hero, act, rpc, toast, dlg, shut, ask, askText, choose, shrink, sendPhoto, dropPhotos, fullPhoto, toJpeg, sendPart, chooseMany, itemForm, URL_, goTo, roomLink, roomNamed, roomText, houseList, within, placeAt, addForm, openMarks: PM.openMarks, namesAt: (rm, spot) => { const p = atSpot(rm, spot); return p ? inside(p.id).map((i) => i.name) : []; }, placesIn: (rm) => D.places.filter((p) => p.room.toLowerCase() === rm.toLowerCase() && p.spot).map((p) => p.spot), spotsIn: (rm) => { const x = roomNamed(rm); return [...new Set([...marksOf(x).map((k) => k.s), ...(x?.furn || []).filter((f) => !f.map).flatMap((f) => (parts(f).length ? parts(f).map((n) => spotOf(f.name, n)) : [f.name]))])]; }, pieceAt, drawPiece };
+PM.setup(SHARED); LB.setup(SHARED); FL.setup(SHARED); PM.watchPhotos();
 if (D) render();
 load().then(() => { if (!$('dlg').open && document.activeElement?.id !== 'q') render(); tidy(); }).catch(() => { render(); toast('Couldn\'t connect. Check your internet.'); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && D && !busy && !$('dlg').open) load().then(() => { if (!$('dlg').open && !['mark', 'bring'].includes(where()) && !['q', 'more', 'lq'].includes(document.activeElement?.id)) render(); }); });

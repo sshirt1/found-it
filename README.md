@@ -27,3 +27,9 @@ Remember where things are at home: search "ice skates", see the shelf, tap for a
 - **Books and games**: `items.kind` is `book`, `game` or empty, and `items.info` holds the author and Open Library's cover number. `books.js` checks titles: games against `games.js`, books at Open Library (only the title is sent, one question a second). `library.js` draws the two lists.
 - **Bring in a list** (`bring.js`, page `#bring`): a plain-text list with places, corners, books, games and things, made from a photo in any AI chat. `question()` writes the text to send along with the photo; `readBring()` reads the answer.
 - A map's photo can't be deleted from storage while the map uses it (`found_it_photo_free`), because an older copy of the page would tidy it away.
+
+## Claude connector
+- `supabase/functions/found-it/` is a small MCP server (written by hand, no packages) that people add to Claude as a custom connector. The address ends in the family's secret key (`found_it_key`); the app shows it on `#connect`. `index.ts` is the Supabase part, `mcp.js` has the tools and the instructions Claude gets, and all of it goes through `found_it_claude()` in `database.sql`, which only the server may call. It can look, mark, add and change, never delete; `found_it_undo` takes back what it did.
+- Deploy: the function on Supabase is one line that imports `index.ts` from this repository at a fixed commit, with "verify JWT" off. Change that line to the new commit to update it.
+- `fill.js` (page `#fill-<room>`) takes the photos. Each waiting photo (`found_it.shots`) is a whole picture and six close-ups of at most 104 KB, because a connector answer can hold about 150,000 characters. Once read, the copies are deleted; room photos stay as maps.
+- Test: `node test/connector.test.mjs`, and `test/connector.html` tries the live one with a made-up family it deletes again.
