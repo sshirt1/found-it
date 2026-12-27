@@ -240,9 +240,9 @@ begin
 end $$;
 
 -- Setting up the house. 'build': floors and rooms. 'rooms': add these names. 'rename': a room gets a new name, and so do its places.
--- 'piece': add or change a piece of furniture; p_arg.old is its name until now, p_arg.parts pairs of old and new shelf names. 'unpiece': take one off the list.
+-- 'shape': a piece built section by section. 'piece': add or change a piece of furniture; p_arg.old is its name until now, p_arg.parts pairs of old and new shelf names. 'unpiece': take one off the list.
 create or replace function public.found_it_house(p_do text, p_room text, p_arg jsonb) returns void language plpgsql security definer set search_path = '' as $$
-declare f uuid := found_it.need(); h jsonb; k text := lower(found_it.clean(p_room, 40)); n text; x text; one jsonb; old text; list jsonb; c int; fl jsonb; r jsonb; par text;
+declare f uuid := found_it.need(); h jsonb; k text := lower(found_it.clean(p_room, 40)); n text; x text; one jsonb; old text; list jsonb; c int; fl jsonb; r jsonb; par text; lay jsonb; gone text[];
 begin
   select rooms, floors into h, fl from found_it.families where id = f for update;
   if p_do = 'rooms' then
@@ -262,6 +262,32 @@ begin
   elsif p_do = 'order' then -- furniture from left to right
     select coalesce(jsonb_agg(v order by array_position(array(select lower(o) from jsonb_array_elements_text(p_arg) o), lower(v->>'name')), i), '[]') into list from jsonb_array_elements(coalesce(h->k->'furn', '[]')) with ordinality e(v, i);
     if not h ? k then raise exception 'bad room'; end if; h := jsonb_set(h, array[k, 'furn'], list);
+  elsif p_do = 'shape' then -- a piece with its own shape, maybe made out of others (drop); moves: pairs of old and new spots
+    one := h->k; if one is null then raise exception 'bad room'; end if; list := coalesce(one->'furn', '[]');
+    old := lower(found_it.clean(p_arg->>'old', 40)); n := replace(found_it.clean(p_arg->>'name', 40), ',', '');
+    gone := array(select lower(found_it.clean(v, 40)) from jsonb_array_elements_text(coalesce(p_arg->'drop', '[]')) v) || case when old = '' then '{}'::text[] else array[old] end;
+    if n = '' or jsonb_typeof(p_arg->'lay') is distinct from 'array' or coalesce(p_arg->>'wall', '') not in ('', 'left', 'back', 'right', 'front', 'middle') then raise exception 'bad piece'; end if;
+    if exists (select 1 from jsonb_array_elements(list) v where lower(v->>'name') = lower(n) and lower(v->>'name') <> all(gone)) then raise exception 'same name'; end if;
+    select jsonb_agg(jsonb_build_object('w', least(20, greatest(0.2, coalesce((cc->>'w')::numeric, 1))), 's', s) order by ci) into lay from (
+      select cc, ci, (select jsonb_agg(jsonb_build_object('k', x1->>'k', 'n', least(30, greatest(1, coalesce((x1->>'n')::int, 1))), 'x', coalesce((x1->>'x')::boolean, false), 'h', least(50, greatest(0.1, coalesce((x1->>'h')::numeric, 1)))) order by si)
+        from jsonb_array_elements(cc->'s') with ordinality z(x1, si) where si <= 14 and x1->>'k' in ('shelf', 'drawer', 'bin', 'box', 'basket', 'cubby', 'hook', 'section', 'rod')) s
+      from jsonb_array_elements(p_arg->'lay') with ordinality y(cc, ci) where ci <= 6) q where s is not null;
+    if lay is null or (select sum((s->>'n')::int) from jsonb_array_elements(lay) cc, jsonb_array_elements(cc->'s') s) > 80 then raise exception 'bad piece'; end if;
+    r := jsonb_build_object('name', n, 'kind', '', 'count', 0, 'first', 'top', 'wall', coalesce(p_arg->>'wall', ''), 'up', coalesce((p_arg->>'up')::boolean, false), 'cols', 0, 'kind2', '', 'count2', 0, 'lay', lay);
+    -- it takes the place of the first piece it was made from
+    select min(i) into c from jsonb_array_elements(list) with ordinality e(v, i) where lower(v->>'name') = any(gone);
+    if c is null and jsonb_array_length(list) >= 40 then raise exception 'too many places'; end if;
+    select jsonb_agg(v order by i) into list from (select case when i = c then r else v end v, i from jsonb_array_elements(list) with ordinality e(v, i) where i = c or lower(v->>'name') <> all(gone) union all select r, 1000 where c is null) q;
+    h := h || jsonb_build_object(k, one || jsonb_build_object('furn', list));
+    update found_it.places p set spot = left(coalesce(
+        (select m->>1 from jsonb_array_elements(coalesce(p_arg->'moves', '[]')) m where lower(m->>0) = lower(p.spot) limit 1),
+        (select left(p.spot, length(p.spot) - length(m->>0)) || lower(left(m->>1, 1)) || substr(m->>1, 2) from jsonb_array_elements(coalesce(p_arg->'moves', '[]')) m where right(lower(p.spot), length(m->>0) + 2) = ', ' || lower(m->>0) order by length(m->>0) desc limit 1),
+        (select n || substr(p.spot, length(g) + 1) from unnest(gone) g where lower(p.spot) = g or left(lower(p.spot), length(g) + 2) = g || ', ' limit 1), p.spot), 90)
+      where family_id = f and lower(room) = k;
+    -- two places that became one are put together
+    for r in select jsonb_agg(id order by (photo is null), id) from found_it.places where family_id = f and lower(room) = k group by lower(spot) having count(*) > 1 loop
+      update found_it.items set place_id = (r->>0)::uuid where place_id in (select v::uuid from jsonb_array_elements_text(r) v); delete from found_it.places where id in (select v::uuid from jsonb_array_elements_text(r) v) and id <> (r->>0)::uuid;
+    end loop;
   elsif p_do = 'rename' then
     n := found_it.clean(p_arg->>'name', 40); if n = '' or k = '' then raise exception 'bad room'; end if;
     if lower(n) <> k and (h ? lower(n) or exists (select 1 from found_it.places where family_id = f and lower(room) = lower(n))) then raise exception 'same name'; end if;

@@ -60,6 +60,20 @@ select pg_temp.fails(format($q$ insert into storage.objects (bucket_id,name) val
 select pg_temp.fails($q$ select public.found_it_place(null,'A','','x','<script>') $q$, 'bad photo');
 select pg_temp.fails($q$ select * from found_it.items $q$, 'permission denied');
 select pg_temp.fails($q$ select found_it.new_code() $q$, 'permission denied');
+-- several pieces become one armoire, and everything in them moves to the same spot in it
+do $$ declare a jsonb; f jsonb; begin
+  perform public.found_it_house('rooms', '', '["Den"]'); perform public.found_it_house('piece', 'Den', '{"name": "Lamp table", "kind": "", "count": 0}'); perform public.found_it_house('piece', 'Den', '{"name": "Shelves", "kind": "shelf", "count": 1}'); perform public.found_it_house('piece', 'Den', '{"name": "Closet rod", "kind": "", "count": 0}'); perform public.found_it_house('piece', 'Den', '{"name": "Right shelves", "kind": "shelf", "count": 4}');
+  perform public.found_it_add(public.found_it_place(null, 'Den', 'Shelves, shelf'), array['Hats']); perform public.found_it_add(public.found_it_place(null, 'Den', 'Closet rod'), array['Pants']); perform public.found_it_add(public.found_it_place(null, 'Den', 'Right shelves, shelf 2'), array['Spray']); perform public.found_it_add(public.found_it_place(null, 'Den', 'Right shelves, behind it'), array['Cord']);
+  perform public.found_it_add(public.found_it_place(null, 'Den', 'Blue bin, right shelves, shelf 2'), array['Dice']); perform public.found_it_add(public.found_it_place(null, 'Den', 'Shelves'), array['Loose']); perform public.found_it_add(public.found_it_place(null, 'Den', 'Right shelves'), array['Loose two']);
+  perform public.found_it_house('shape', 'den', '{"name": "Armoire", "wall": "left", "drop": ["Shelves", "closet rod", "Right shelves"], "moves": [["Shelves, shelf", "Armoire, left shelf"], ["Closet rod", "Armoire, hanging rod"], ["Right shelves, shelf 2", "Armoire, right shelf 2"]],
+    "lay": [{"w": 2, "s": [{"k": "shelf", "n": 1, "h": 1}, {"k": "rod", "n": 1, "h": 4}, {"k": "bin", "n": 2, "x": true, "h": 1}, {"k": "<b>", "n": 1}]}, {"w": 1, "s": [{"k": "shelf", "n": 4, "h": 4}]}, {"w": 1, "s": []}]}');
+  a := public.found_it_all(); f := (select r->'furn' from jsonb_array_elements(a->'family'->'rooms') r where r->>'name' = 'Den'); assert jsonb_array_length(f) = 2 and f->0->>'name' = 'Lamp table' and f->1->>'name' = 'Armoire' and jsonb_array_length(f->1->'lay') = 2 and jsonb_array_length(f->1->'lay'->0->'s') = 3, f::text;
+  assert (select string_agg((i->>'name') || '=' || (p->>'spot'), ' | ' order by i->>'name') from jsonb_array_elements(a->'items') i join jsonb_array_elements(a->'places') p on p->>'id' = i->>'place' where p->>'room' = 'Den')
+    = 'Cord=Armoire, behind it | Dice=Blue bin, armoire, right shelf 2 | Hats=Armoire, left shelf | Loose=Armoire | Loose two=Armoire | Pants=Armoire, hanging rod | Spray=Armoire, right shelf 2', (select string_agg((i->>'name') || '=' || (p->>'spot'), ' | ' order by i->>'name') from jsonb_array_elements(a->'items') i join jsonb_array_elements(a->'places') p on p->>'id' = i->>'place' where p->>'room' = 'Den');
+  assert (select count(*) from jsonb_array_elements(a->'places') p where p->>'spot' = 'Armoire') = 1, 'two places became one';
+  perform pg_temp.fails($q$ select public.found_it_house('shape', 'Den', '{"name": "lamp TABLE", "lay": [{"s": [{"k": "shelf", "n": 1}]}]}') $q$, 'same name'); perform pg_temp.fails($q$ select public.found_it_house('shape', 'Den', '{"name": "X", "lay": [{"s": []}]}') $q$, 'bad piece');
+  perform public.found_it_place_delete((p->>'id')::uuid) from jsonb_array_elements(a->'places') p where p->>'room' = 'Den'; perform public.found_it_room_mark('Den', 'gone');
+end $$;
 -- a stranger sees and changes nothing
 set t.uid = '00000000-0000-0000-0000-000000000002';
 do $$ declare n int; begin

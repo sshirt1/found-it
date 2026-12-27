@@ -1,4 +1,4 @@
-import { flat, cap, low, num, kindOf, parts, partOf } from './house.js';
+import { flat, cap, low, num, kindOf, kindsOf, parts, partOf } from './house.js';
 // Turns what somebody said ("here's the stuff in my closet, bike helmet ice skates and a Lego set") into a place and separate things.
 // No page code here (test/list.test.mjs). Phones often write speech with no commas, so long runs are split using common household things.
 const words = (s) => s.split(/\s+/).filter(Boolean);
@@ -13,7 +13,7 @@ const FURN = set('dresser desk bookcase bookshelf wardrobe nightstand cabinet ca
 const FADJ = set('shoe book storage filing file medicine china tool toy tv spice coat night corner drawer shelving wire closet jewelry'), FEND = set('unit stand tower organizer');
 const DRAWERS = set('dresser desk nightstand chest buffet sideboard credenza'), SHELVES = set('bookcase bookshelf rack shelving');
 const HOLD = set('shelf shelves drawer drawers cabinet cabinets cupboard bin bins box basket tote crate cubby compartment hook rack row');
-const WEAK = set('shelf shelves drawer drawers cabinet cabinets cupboard bin bins box basket tote crate cubby compartment hook hooks rack floor wall bag tub container bed sofa couch table counter sink stairs door suitcase');
+const WEAK = set('shelf shelves drawer drawers cabinet cabinets cupboard bin bins box basket tote crate cubby compartment hook hooks rack floor wall rod rail bag tub container bed sofa couch table counter sink stairs door suitcase');
 const POS = set('top bottom middle center centre left right upper lower back front first second third fourth fifth sixth seventh eighth last far next highest lowest 1st 2nd 3rd 4th 5th 6th 7th 8th top-left top-right bottom-left bottom-right');
 const PLAIN = set('big small blue red green black white clear gray grey yellow orange purple pink brown plastic cardboard wooden metal');
 const SIDES = set('side wall section column unit');
@@ -65,6 +65,7 @@ function reader(w, H = []) {
     const v = /^\d{1,2}$/.test(x) ? +x : (j > k || !['to', 'too', 'for'].includes(x)) ? NUM[x] : null; return v ? { end: j + 1, v } : null;
   }
   function spot(i, prep) {
+    if (f[i] === 'hanging' && !stop(w[i]) && ['rod', 'rack', 'rail', 'bar', 'section', 'part', 'area', 'space'].includes(f[i + 1])) return { end: i + 2, spot: 'hanging rod', strong: true };
     let k = i, pos = 0; while (k < n && (POS.has(f[k]) || PLAIN.has(f[k]) || (k > i && f[k] === 'number'))) { if (POS.has(f[k])) pos++; k++; }
     if (pos && SIDES.has(f[k]) && k > i) return { end: k + 1, side: bare(w.slice(i, k + 1).map((x) => x.replace(/[,.]+$/, '')).join(' ')) };
     if (k < n && HOLD.has(f[k])) {
@@ -81,7 +82,7 @@ function reader(w, H = []) {
     // "drawer 1 has hats, 2 has scarves", "the bottom one has…"
     if (clause && now.piece) { let j = det(i); const no = f[j] === 'number' ? 1 : 0; j += no; const v = isNum(f[j]) || ORDER.includes(f[j]) || ['top', 'middle', 'bottom', 'last'].includes(f[j]); let e = j + 1; if (v && !stop(w[j]) && f[e] === 'one') e++; if (v && partOf(now.piece, f[j]) && (no || stop(w[e - 1]) || (now.bare && f[e] === 'and') || HAS.has(f[e]) || HAVE2.has(`${f[e]} ${f[e + 1]}`))) return { end: e, room: '', furn: '', spot: f[j], prep: '', strong: true, bare: true, over: ends(e) }; }
     const t0 = f[i + 1] === 'the' ? 1 : 0, top = prep === 'on' && f[i + 1 + t0] === 'top' && f[i + 2 + t0] === 'of'; if (top) { const j = det(i + 3 + t0); if (j < n && f[j]) return { end: j + 1, room: '', furn: '', spot: 'top of the ' + bare(w[j]), prep, strong: true, free: true, over: ends(j + 1) }; }
-    if (prep === 'on' && f[i + 1] === 'the' && ['left', 'right'].includes(f[i + 2]) && !HOLD.has(f[i + 3]) && !POS.has(f[i + 3]) && !SIDES.has(f[i + 3])) return { end: i + 3, room: '', furn: '', spot: `${f[i + 2]} side`, prep, strong: true };
+    if (prep === 'on' && f[i + 1] === 'the' && ['left', 'right'].includes(f[i + 2]) && !HOLD.has(f[i + 3]) && !POS.has(f[i + 3]) && !SIDES.has(f[i + 3])) return { end: i + 3, room: '', furn: '', spot: `${f[i + 2]} side`, sideOnly: true, prep, strong: true };
     k = det(prep ? i + 1 : i); if (!prep && k > i && !clause) return null;
     const p0 = prep || (k > i ? 'det' : ''); let piece = null, fr = '';
     for (let part = 0; part < 4; part++) {
@@ -120,10 +121,10 @@ export const spotName = (s) => cap([s.furn, s.furn ? low(s.spot || '') : s.spot]
 // Which piece and part somebody means, given what this room really has
 function settle(rm, cur, said) { // { furn, spot }, or null when the words don't settle it
   const ps = rm?.furn || [], x = flat(said).split(' '), sides = x.filter((y, i) => ['left', 'right'].includes(y) || (['middle', 'center'].includes(y) && x.some((z, k) => k !== i && ['top', 'bottom', 'middle', 'upper', 'lower'].includes(z))) || (y === 'center')).map((y) => (y === 'center' ? 'middle' : y));
-  const near = (p) => sides.every((y) => flat(p.name).split(' ').includes(y)), give = (p) => { const part = partOf(p, sides.length && !['left', 'right'].includes(p.first) ? x.filter((y) => !sides.includes(y === 'center' ? 'middle' : y)).join(' ') : said); return part ? { furn: p.name, spot: low(part) } : null; };
+  const near = (p) => p.lay?.length > 1 || sides.every((y) => flat(p.name).split(' ').includes(y)), give = (p) => { const part = partOf(p, p.lay?.length ? said : sides.length && !['left', 'right'].includes(p.first) ? x.filter((y) => !sides.includes(y === 'center' ? 'middle' : y)).join(' ') : said); return part ? { furn: p.name, spot: low(part) } : null; };
   if (cur && /^next\b/.test(flat(said))) return null;
   if (cur && (!sides.length || near(cur) || ['left', 'right'].includes(cur.first))) { const g = give(cur); if (g) return g; }
-  const kind = x.map(kindOf).find(Boolean), fit = ps.filter((p) => p.kind === kind && near(p)); if (!kind || fit.length !== 1) return null;
+  const kind = x.map(kindOf).find(Boolean), fit = ps.filter((p) => kindsOf(p).includes(kind) && near(p)); if (!kind || fit.length !== 1) return null;
   const rest = x.filter((y) => !sides.includes(y === 'center' ? 'middle' : y) && !kindOf(y)); return rest.length ? give(fit[0]) : { furn: fit[0].name, spot: '' };
 }
 const only = (t) => { const x = flat(t).split(' ').filter(Boolean); return x.every((y) => EMPTY.has(y)); };
@@ -137,7 +138,11 @@ export function readList(text, mine = [], from = {}, house = []) {
   for (let i = 0; i < w.length;) {
     const c = buf.slice(from0).join(' '), clause = only(c), h = head(i, clause, { room: at.room, piece: pieceOf(at), bare: wasBare });
     if (h) {
-      const to = { room: h.room ? cap(h.room) : at.room, furn: h.furn || (h.room ? '' : at.furn), spot: h.spot }, cur = h.piece || (h.room ? null : pieceOf(at)), was = cur && !h.piece && /^next\b/i.test(h.spot) ? parts(cur).findIndex((x) => flat(x) === flat(at.spot)) : -1;
+      // inside an armoire with columns, "on the right side" is its right side, for the shelves that follow too
+      const arm = !h.room && !h.piece && pieceOf(at), sd = arm?.lay?.length > 1 && /^(left|right|middle|center) (side|section|column|part|half)$/.exec(flat(h.sideOnly ? h.spot : h.furn));
+      if (sd) { flush(); at = { ...at, spot: '', side: sd[1] }; if (h.sideOnly || !h.spot) { i = h.end; wasBare = false; continue; } h.furn = ''; }
+      if (arm?.lay?.length > 1 && at.side && h.spot && h.strong && !/\b(left|right|middle|center)\b/.test(flat(h.spot)) && partOf(arm, `${at.side} ${h.spot}`)) h.spot = `${at.side} ${h.spot}`;
+      const to = { ...(at.side && !h.room && !h.piece ? { side: at.side } : {}), room: h.room ? cap(h.room) : at.room, furn: h.furn || (h.room ? '' : at.furn), spot: h.spot }, cur = h.piece || (h.room ? null : pieceOf(at)), was = cur && !h.piece && /^next\b/i.test(h.spot) ? parts(cur).findIndex((x) => flat(x) === flat(at.spot)) : -1;
       const fixed = h.free || !h.spot ? null : was >= 0 && parts(cur)[was + 1] ? { furn: cur.name, spot: low(parts(cur)[was + 1]) } : (h.strong || cur) && (h.piece || !h.furn) ? settle(roomOf(to.room), cur, h.spot) : null;
       if (fixed) Object.assign(to, fixed);
       else if (!h.room && !h.furn) { const x = flat(h.spot), g = flat(at.furn).split(' ').pop(); if (h.free || cur || (DRAWERS.has(g) && !/drawer/.test(x)) || (SHELVES.has(g) && !/shel|row/.test(x)) || !h.strong) to.furn = ''; to.spot = after(at.spot, h.spot); }
