@@ -31,4 +31,9 @@ if (bad) { console.log(bad + ' failed'); process.exit(1); } // a bookcase whose 
 const sh = (n) => ({ k: 'shelf', n, x: n > 1, h: 1 }), BC = { name: 'Bookcase', lay: [{ w: 1, s: [3, 2, 3, 2, 3, 2].map(sh) }] }, TV = { name: 'Dresser', lay: [{ w: 1, s: [{ k: 'shelf', n: 2, x: true, h: 1 }, { k: 'drawer', n: 4, h: 4 }] }] };
 eq(parts(BC).slice(0, 5), ['Shelf 1 left', 'Shelf 1 middle', 'Shelf 1 right', 'Shelf 2 left', 'Shelf 2 right'], 'divided rows'); eq(parts(TV).slice(0, 3), ['Left shelf', 'Right shelf', 'Drawer 1'], 'one divided row');
 for (const [p, said, want] of [[BC, 'second shelf left', 'Shelf 2 left'], [BC, 'left second shelf', 'Shelf 2 left'], [BC, 'bottom shelf on the right side', 'Shelf 6 right'], [BC, 'third shelf in the middle', 'Shelf 3 middle'], [BC, 'shelf 2', ''], [BC, 'shelf 2 middle', ''], [TV, 'left shelf', 'Left shelf'], [TV, 'drawer 2', 'Drawer 2']]) eq(partOf(p, said), want, said);
+// cabinets, some with shelves inside
+const CAB = { name: 'Upper cabinets', lay: [{ w: 1, s: [{ k: 'cabinet', n: 5, x: true, h: 3, i: [3, 2, 0, 4] }] }] };
+eq(parts(CAB).slice(0, 7), ['Cabinet 1', 'Cabinet 2', 'Cabinet 3', 'Cabinet 4', 'Cabinet 5', 'Cabinet 1, top shelf', 'Cabinet 1, middle shelf'], 'cabinets');
+for (const [said, want] of [['cabinet 3', 'Cabinet 3'], ['third cabinet', 'Cabinet 3'], ['cabinet 1 top shelf', 'Cabinet 1, top shelf'], ['bottom shelf of cabinet 2', 'Cabinet 2, bottom shelf'], ['second shelf in the fourth cabinet', 'Cabinet 4, shelf 2'], ['last cabinet', 'Cabinet 5'], ['cabinet 7', '']]) eq(partOf(CAB, said), want, said);
+eq(splitSpot([CAB], 'Upper cabinets, cabinet 1, top shelf'), { piece: 'Upper cabinets', part: 'Cabinet 1, top shelf', other: '' }, 'inside a cabinet');
 console.log('house ok');

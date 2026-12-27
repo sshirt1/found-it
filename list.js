@@ -1,4 +1,4 @@
-import { flat, cap, low, num, kindOf, kindsOf, parts, partOf } from './house.js';
+import { flat, cap, low, num, kindOf, kindsOf, parts, partOf, cellsOf, cabinetOf, shelvesIn } from './house.js';
 // Turns what somebody said ("here's the stuff in my closet, bike helmet ice skates and a Lego set") into a place and separate things.
 // No page code here (test/list.test.mjs). Phones often write speech with no commas, so long runs are split using common household things.
 const words = (s) => s.split(/\s+/).filter(Boolean);
@@ -70,7 +70,7 @@ function reader(w, H = []) {
     if (pos && SIDES.has(f[k]) && k > i) return { end: k + 1, side: bare(w.slice(i, k + 1).map((x) => x.replace(/[,.]+$/, '')).join(' ')) };
     if (k < n && HOLD.has(f[k])) {
       const head = w.slice(i, k + 1).map((x) => x.replace(/[,.:;]+$/, '')).join(' '), num = number(k + 1);
-      if (num && (!pos || !['shelves', 'box', 'bins', 'drawers'].includes(f[k])) && !(HOLD.has(f[num.end]))) return { end: num.end, spot: `${head} ${num.v}`, strong: true };
+      if (num && (!pos || !['shelves', 'box', 'bins', 'drawers'].includes(f[k])) && !(HOLD.has(f[num.end]) && !number(num.end + 1))) return { end: num.end, spot: `${head} ${num.v}`, strong: true };
       if (pos) { let e = k + 1; if (!stop(w[k])) { if (['down', 'up'].includes(f[e])) e++; else if (f[e] === 'from' && f[e + 1] === 'the' && ['top', 'bottom'].includes(f[e + 2])) e += 3; } const tail = e > k + 1 && !(f[k + 1] === 'down') && f[i] !== 'next' ? ' ' + bare(w.slice(k + 1, e).join(' ')) : ''; return { end: e, spot: head + tail, strong: true }; }
     }
     for (let j = i; j < Math.min(n, i + 3); j++) { if (ROOM.has(f[j]) && !WEAK.has(f[j])) return null; if (WEAK.has(f[j]) && (prep || /:$/.test(w[j]))) return { end: j + 1, spot: bare(w.slice(i, j + 1).join(' ')) }; if (stop(w[j])) break; }
@@ -127,7 +127,7 @@ function settle(rm, cur, said) { // { furn, spot }, or null when the words don't
   const kind = x.map(kindOf).find(Boolean), fit = ps.filter((p) => kindsOf(p).includes(kind) && near(p)); if (!kind || fit.length !== 1) return null;
   const rest = x.filter((y) => !sides.includes(y === 'center' ? 'middle' : y) && !kindOf(y)); return rest.length ? give(fit[0]) : { furn: fit[0].name, spot: '' };
 }
-const isDivided = (p) => p?.lay?.length === 1 && p.lay[0].s.some((s) => s.x && s.n > 1 && !['bin', 'box', 'basket'].includes(s.k));
+const isDivided = (p) => p?.lay?.length === 1 && p.lay[0].s.some((s) => s.x && s.n > 1 && !['bin', 'box', 'basket', 'cabinet'].includes(s.k));
 // "on the left side", "left side", "in the middle", "left:" from word i; alone: it has to be said as a place of its own
 function sideAt(w, i, alone) {
   const f = (k) => flat(w[k] || ''); let k = i, said = false; if (['on', 'in', 'at', 'to'].includes(f(k))) { k++; said = true; } if (f(k) === 'the') { k++; } if (f(k) === 'far') k++; const side = { left: 'left', right: 'right', middle: 'middle', center: 'middle' }[f(k)]; if (!side) return null; const the = f(k - 1) === 'the' && k > i;
@@ -147,9 +147,19 @@ export function readList(text, mine = [], from = {}, house = []) {
     // a bookcase whose rows are divided: "second shelf, left side", and then "on the right" is still that shelf
     const c = buf.slice(from0).join(' '), clause = only(c), was0 = pieceOf(at), row0 = clause && isDivided(was0) && at.spot && sideAt(w, i, true);
     if (row0) { const x = partOf(was0, `${levelOf(was0, at.spot)} ${row0.side}`); if (x) { flush(); at = { room: at.room, furn: at.furn, spot: low(x) }; wasBare = false; i = row0.end; continue; } }
+    // "on the top shelf of cabinet 1"
+    const kab = clause && [was0, ...(roomOf(at.room)?.furn || [])].filter((p) => p?.lay && kindsOf(p).includes('cabinet')), of = kab?.length && /^((?:(?:on|in) )?(?:the )?(\w+ shelf|shelf \w+) (?:of|in|inside|on) (?:the )?(cabinet (?:number )?\w+|\w+ cabinet))\b/.exec(flat(w.slice(i, i + 10).join(' ')));
+    if (of) { const p = kab[0], x = (kab[0] === was0 || new Set(kab).size === 1) && partOf(p, `${of[3]} ${of[2]}`); if (x) { flush(); at = { room: at.room, furn: p.name, spot: low(x) }; wasBare = false; i += of[1].split(' ').length; continue; } }
     const h = head(i, clause, { room: at.room, piece: pieceOf(at), bare: wasBare });
     if (h) {
       const dv = [h.piece, h.room ? null : was0].find(isDivided); if (dv && h.spot && !h.free) { const nx = /^next\b/i.test(h.spot) && !h.piece ? levelOf(dv, at.spot, 1) : ''; if (nx) h.spot = nx; const s = !partOf(dv, h.spot) && sideAt(w, h.end, false); if (s && partOf(dv, `${h.spot} ${s.side}`)) { h.spot += ' ' + s.side; h.end = s.end; h.over = true; } }
+      // cabinets: "cabinet 2, top shelf", then "bottom shelf" is still in that cabinet, and "next cabinet" is the one after it
+      const cb = [h.piece, h.room ? null : was0].find((p) => p?.lay && kindsOf(p).includes('cabinet'));
+      if (cb && h.spot && !h.free) {
+        const cs = cellsOf(cb.lay).filter((c) => c.k === 'cabinet'), now = !h.piece && !h.room && cabinetOf(cb, at.spot); if (/^next (cabinet|cupboard)$/i.test(flat(h.spot)) && now) h.spot = low(cs[cs.findIndex((c) => c.name === now.name) + 1]?.name || h.spot);
+        const c = cabinetOf(cb, partOf(cb, h.spot) || ''); if (c && !h.spot.includes(',') && flat(partOf(cb, h.spot)) === flat(c.name)) { let k = h.end; while (['on', 'in', 'the'].includes(flat(w[k] || ''))) k++; const two = flat(w.slice(k, k + 2).join(' ')), say = /^\w+ shelf$/.test(two) ? two : /^shelf \w+$/.test(two) ? two : '', x = say && partOf(cb, `${low(c.name)} ${say}`); if (x) { h.spot = low(x); h.end = k + 2; h.over = true; } }
+        else if (!c && now?.in && /\bshelf\b/.test(flat(h.spot))) { const x = /^next shelf$/.test(flat(h.spot)) ? (() => { const s = shelvesIn(now), i = s.findIndex((y) => flat(at.spot).endsWith(flat(y))); return s[i + 1] ? `${now.name}, ${low(s[i + 1])}` : ''; })() : partOf(cb, `${low(now.name)} ${h.spot}`); if (x) h.spot = low(x); }
+      }
       // inside an armoire with columns, "on the right side" is its right side, for the shelves that follow too
       const arm = !h.room && !h.piece && pieceOf(at), sd = arm?.lay?.length > 1 && /^(left|right|middle|center) (side|section|column|part|half)$/.exec(flat(h.sideOnly ? h.spot : h.furn));
       if (sd) { flush(); at = { ...at, spot: '', side: sd[1] }; if (h.sideOnly || !h.spot) { i = h.end; wasBare = false; continue; } h.furn = ''; }

@@ -83,4 +83,9 @@ if (bad) { console.log(bad + ' failed'); process.exit(1); } { // a bookcase with
   same(got("In the bookcase on the fourth shelf, left side, there's Scattergories, Bonkers and Pictionary. On the right side is Harry Potter. Next shelf, left side: Stratego"), 'shelf 4 left: Scattergories, Bonkers, Pictionary | shelf 4 right: Harry Potter | shelf 5 left: Stratego');
   same(got('Bookcase, second shelf left: Pandemic, Password. Second shelf right: Delicate Balance. Shelf 3 middle has Qwirkle and Otrio'), 'shelf 2 left: Pandemic, Password | shelf 2 right: Delicate Balance | shelf 3 middle: Qwirkle, Otrio');
 }
+{ // cabinets, and the shelves inside them
+  const hs = [{ name: 'Kitchen', furn: [{ name: 'Upper cabinets', lay: [{ w: 1, s: [{ k: 'cabinet', n: 5, x: true, h: 3, i: [3, 2, 0, 4, 3] }] }] }] }], got = (s) => readList(s, [], { room: 'Kitchen', furn: 'Upper cabinets' }, hs).secs.map((x) => `${x.spot}: ${x.things.join(', ')}`).join(' | '), same = (a, b) => { if (a !== b) throw new Error(`want ${b}\ngot  ${a}`); };
+  same(got('Cabinet 1, top shelf: wine glasses. Middle shelf: mugs. Bottom shelf has plates and bowls. Cabinet 2 top shelf has cereal. Next cabinet: spices. Cabinet 4, shelf 2, baking pans'), 'cabinet 1, top shelf: Wine glasses | cabinet 1, middle shelf: Mugs | cabinet 1, bottom shelf: Plates, Bowls | cabinet 2, top shelf: Cereal | cabinet 3: Spices | cabinet 4, shelf 2: Baking pans');
+  same(got('On the top shelf of cabinet 1 there are glasses. On the bottom shelf, plates.'), 'cabinet 1, top shelf: Glasses | cabinet 1, bottom shelf: Plates');
+}
 console.log('list ok');

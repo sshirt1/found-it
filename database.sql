@@ -269,8 +269,8 @@ begin
     if n = '' or jsonb_typeof(p_arg->'lay') is distinct from 'array' or coalesce(p_arg->>'wall', '') not in ('', 'left', 'back', 'right', 'front', 'middle') then raise exception 'bad piece'; end if;
     if exists (select 1 from jsonb_array_elements(list) v where lower(v->>'name') = lower(n) and lower(v->>'name') <> all(gone)) then raise exception 'same name'; end if;
     select jsonb_agg(jsonb_build_object('w', least(20, greatest(0.2, coalesce((cc->>'w')::numeric, 1))), 's', s) order by ci) into lay from (
-      select cc, ci, (select jsonb_agg(jsonb_build_object('k', x1->>'k', 'n', least(30, greatest(1, coalesce((x1->>'n')::int, 1))), 'x', coalesce((x1->>'x')::boolean, false), 'h', least(50, greatest(0.1, coalesce((x1->>'h')::numeric, 1)))) order by si)
-        from jsonb_array_elements(cc->'s') with ordinality z(x1, si) where si <= 14 and x1->>'k' in ('shelf', 'drawer', 'bin', 'box', 'basket', 'cubby', 'hook', 'section', 'rod')) s
+      select cc, ci, (select jsonb_agg(jsonb_build_object('k', x1->>'k', 'n', least(30, greatest(1, coalesce((x1->>'n')::int, 1))), 'x', coalesce((x1->>'x')::boolean, false), 'h', least(50, greatest(0.1, coalesce((x1->>'h')::numeric, 1)))) || case when x1->>'k' = 'cabinet' then jsonb_build_object('i', (select coalesce(jsonb_agg(least(12, greatest(0, v::int)) order by vi), '[]') from jsonb_array_elements_text(coalesce(x1->'i', '[]')) with ordinality t(v, vi) where vi <= 30)) else '{}' end order by si)
+        from jsonb_array_elements(cc->'s') with ordinality z(x1, si) where si <= 14 and x1->>'k' in ('shelf', 'drawer', 'bin', 'box', 'basket', 'cubby', 'hook', 'section', 'rod', 'cabinet')) s
       from jsonb_array_elements(p_arg->'lay') with ordinality y(cc, ci) where ci <= 6) q where s is not null;
     if lay is null or (select sum((s->>'n')::int) from jsonb_array_elements(lay) cc, jsonb_array_elements(cc->'s') s) > 80 then raise exception 'bad piece'; end if;
     r := jsonb_build_object('name', n, 'kind', '', 'count', 0, 'first', 'top', 'wall', coalesce(p_arg->>'wall', ''), 'up', coalesce((p_arg->>'up')::boolean, false), 'cols', 0, 'kind2', '', 'count2', 0, 'lay', lay);

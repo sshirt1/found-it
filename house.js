@@ -5,14 +5,14 @@ export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const own = (s) => /^\S+('s|s')(\s|$)/i.test(s); // "James's nightstand" keeps its capital
 export const low = (s) => (/^[A-Z][a-z]/.test(s) && !own(s) ? s[0].toLowerCase() + s.slice(1) : s);
 export const the = (s) => (own(s) ? s : 'the ' + low(s));
-export const KINDS = { shelf: ['shelf', 'shelves'], drawer: ['drawer', 'drawers'], bin: ['bin', 'bins'], box: ['box', 'boxes'], basket: ['basket', 'baskets'], cubby: ['cubby', 'cubbies'], hook: ['hook', 'hooks'], section: ['section', 'sections'], rod: ['hanging rod', 'hanging rods'] };
-export const kindOf = (w) => { const x = flat(w); return Object.keys(KINDS).find((k) => KINDS[k].includes(x)) || ({ tote: 'bin', totes: 'bin', tub: 'bin', tubs: 'bin', container: 'bin', containers: 'bin', crate: 'box', crates: 'box', cubbyhole: 'cubby', cubbyholes: 'cubby', compartment: 'section', compartments: 'section', level: 'shelf', levels: 'shelf', row: 'shelf', rows: 'shelf', rod: 'rod', rods: 'rod', hanging: 'rod', tier: 'shelf', tiers: 'shelf', doors: 'section' }[x]) || ''; };
+export const KINDS = { shelf: ['shelf', 'shelves'], drawer: ['drawer', 'drawers'], bin: ['bin', 'bins'], box: ['box', 'boxes'], basket: ['basket', 'baskets'], cubby: ['cubby', 'cubbies'], hook: ['hook', 'hooks'], section: ['section', 'sections'], rod: ['hanging rod', 'hanging rods'], cabinet: ['cabinet', 'cabinets'] };
+export const kindOf = (w) => { const x = flat(w); return Object.keys(KINDS).find((k) => KINDS[k].includes(x)) || ({ cupboard: 'cabinet', cupboards: 'cabinet', tote: 'bin', totes: 'bin', tub: 'bin', tubs: 'bin', container: 'bin', containers: 'bin', crate: 'box', crates: 'box', cubbyhole: 'cubby', cubbyholes: 'cubby', compartment: 'section', compartments: 'section', level: 'shelf', levels: 'shelf', row: 'shelf', rows: 'shelf', rod: 'rod', rods: 'rod', hanging: 'rod', tier: 'shelf', tiers: 'shelf', doors: 'section' }[x]) || ''; };
 const across = (p) => ['left', 'right'].includes(p.first);
 // The names of its parts, number 1 first. Some have two kinds, one above the other: shelves, then drawers under them.
-export const parts = (p) => (p?.lay?.length ? cellsOf(p.lay).map((c) => c.name) : [...some(p), ...(p?.kind2 && p.kind2 !== p.kind ? some({ kind: p.kind2, count: p.count2, first: across(p) ? 'top' : p.first }) : [])]);
+export const parts = (p) => (p?.lay?.length ? [...cellsOf(p.lay).map((c) => c.name), ...cellsOf(p.lay).flatMap((c) => shelvesIn(c).map((x) => `${c.name}, ${low(x)}`))] : [...some(p), ...(p?.kind2 && p.kind2 !== p.kind ? some({ kind: p.kind2, count: p.count2, first: across(p) ? 'top' : p.first }) : [])]);
 function some(p) {
   const n = Math.min(30, Math.max(0, +p?.count || 0)), k = KINDS[p?.kind] ? p.kind : ''; if (!n || !k) return [];
-  const noun = KINDS[k][0]; if (n === 1) return [cap(noun)]; if (n > 3 || ['bin', 'box', 'basket', 'hook'].includes(k)) return Array.from({ length: n }, (_, i) => `${cap(noun)} ${i + 1}`);
+  const noun = KINDS[k][0]; if (n === 1) return [cap(noun)]; if (n > 3 || ['bin', 'box', 'basket', 'hook', 'cabinet'].includes(k)) return Array.from({ length: n }, (_, i) => `${cap(noun)} ${i + 1}`);
   const row = across(p) ? ['Left', 'Middle', 'Right'] : ['Top', 'Middle', 'Bottom'], at = n === 2 ? [row[0], row[2]] : row; if (['bottom', 'right'].includes(p.first)) at.reverse(); return at.map((x) => `${x} ${noun}`);
 }
 // ---- furniture with its own shape ---- lay: columns from left to right, { w, s: [{ k, n, x, h }] }, each with sections from the top down.
@@ -22,9 +22,20 @@ function groups(lay) { // everything of one kind in one column is numbered toget
   const out = []; lay.forEach((c, ci) => { for (const k of new Set(c.s.map((x) => x.k))) { const rs = divided(c, k); if (rs) { const many = lay.filter((y) => y.s.some((x) => x.k === k)).length > 1, side = colName(ci, lay.length), line = some({ kind: k, count: rs.length, first: 'top' }); out.push({ ci, k, count: rs.length, side, rows: rs, line, names: rs.flatMap((n, i) => Array.from({ length: n }, (_, j) => (rs.length < 2 ? `${n > 3 ? '' : `${colName(j, n)} `}${KINDS[k][0]}${n > 3 ? ` ${j + 1}` : ''}` : `${line[i]}${n < 2 ? '' : n > 3 ? ` spot ${j + 1}` : ` ${low(colName(j, n))}`}`)).map((x) => cap(many ? `${side} ${low(x)}` : x))) }); continue; } const count = c.s.filter((x) => x.k === k).reduce((n, x) => n + x.n, 0), many = lay.filter((y) => y.s.some((x) => x.k === k)).length > 1, side = colName(ci, lay.length); out.push({ ci, k, count, side, names: some({ kind: k, count, first: 'top' }).map((x) => (many ? `${side} ${low(x)}` : x)) }); } }); return out;
 }
 // Rows that are divided from side to side, like a bookcase with upright boards: "Shelf 2 left". How many there are in each row, or null
-function divided(c, k) { const s = c.s.filter((x) => x.k === k); return ['bin', 'box', 'basket', 'hook', 'rod'].includes(k) || !s.some((x) => x.x && x.n > 1) ? null : s.flatMap((x) => (x.x ? [x.n] : Array(x.n).fill(1))); }
+function divided(c, k) { const s = c.s.filter((x) => x.k === k); return ['bin', 'box', 'basket', 'hook', 'rod', 'cabinet'].includes(k) || !s.some((x) => x.x && x.n > 1) ? null : s.flatMap((x) => (x.x ? [x.n] : Array(x.n).fill(1))); }
 // Every shelf, drawer, bin and rod: { c, s, i, k, name }, column by column
-export function cellsOf(lay) { const g = groups(lay), used = {}; return lay.flatMap((c, ci) => c.s.flatMap((x, si) => Array.from({ length: x.n }, (_, i) => { const id = ci + x.k, at = used[id] = (used[id] ?? -1) + 1; return { c: ci, s: si, i, k: x.k, name: g.find((y) => y.ci === ci && y.k === x.k).names[at] }; }))); }
+export function cellsOf(lay) { const g = groups(lay), used = {}; return lay.flatMap((c, ci) => c.s.flatMap((x, si) => Array.from({ length: x.n }, (_, i) => { const id = ci + x.k, at = used[id] = (used[id] ?? -1) + 1; return { c: ci, s: si, i, k: x.k, ...(x.k === 'cabinet' && x.i?.[i] ? { in: x.i[i] } : {}), name: g.find((y) => y.ci === ci && y.k === x.k).names[at] }; }))); }
+// A cabinet opens: the shelves inside one, from the top. `i` in its section says how many each has.
+export const shelvesIn = (c) => (c?.in ? some({ kind: 'shelf', count: c.in, first: 'top' }) : []);
+// The cabinet a spot is in: "cabinet 3" for "Cabinet 3, top shelf"
+export const cabinetOf = (p, part) => (p?.lay ? cellsOf(p.lay).find((c) => c.k === 'cabinet' && (flat(c.name) === flat(part) || String(part).toLowerCase().startsWith(c.name.toLowerCase() + ','))) || null : null);
+// "cabinet 3, top shelf", "second shelf in the third cabinet"; null when cabinets weren't meant
+function cabPart(p, t) {
+  const cs = cellsOf(p.lay).filter((c) => c.k === 'cabinet'), m = /(?:\b(\w+) )?\b(?:cabinet|cupboard)s?\b(?: (?:number |no )?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\b)?/.exec(t); if (!cs.length || !m) return null;
+  let n = m[2] ? num(m[2]) : 0, before = false; if (!n && m[1]) { n = Math.max(0, TH.indexOf(m[1])) || +(/^(\d+)(?:st|nd|rd|th)$/.exec(m[1])?.[1] || 0) || (['left', 'leftmost'].includes(m[1]) ? 1 : ['right', 'rightmost', 'last'].includes(m[1]) ? cs.length : m[1] === 'middle' && cs.length % 2 ? (cs.length + 1) / 2 : 0); before = !!n; }
+  if (!n && cs.length === 1) n = 1; const c = cs[n - 1]; if (!c) return ''; const rest = (t.slice(0, m.index) + ' ' + (before || !m[1] ? '' : m[1]) + ' ' + t.slice(m.index + m[0].length)).replace(/\b(of|in|the|on|inside|from)\b/g, ' ').replace(/\s+/g, ' ').trim(); if (!rest) return c.name;
+  const v = c.in ? partOf({ kind: 'shelf', count: c.in, first: 'top' }, rest) : ''; return v ? `${c.name}, ${low(v)}` : '';
+}
 export const kindsOf = (p) => (p?.lay?.length ? [...new Set(p.lay.flatMap((c) => c.s.map((x) => x.k)))] : [p?.kind, p?.kind2].filter(Boolean));
 // "second shelf on the left", "shelf 2 left", "left second shelf"; null when this piece isn't one with divided rows
 function rowPart(p, t) {
@@ -36,7 +47,7 @@ function rowPart(p, t) {
   const n = x.rows[row], at = x.rows.slice(0, row).reduce((a, b) => a + b, 0); if (n < 2) return x.names[at]; if (spotNo) return x.names[at + num(spotNo) - 1] || ''; if (x.rows.length < 2 && n > 3) return x.names[Math.max(0, ...w.map((z) => num(z) || Math.max(0, TH.indexOf(z)))) - 1] || ''; if (sub == null || (sub === 1 && n !== 3)) return ''; return x.names[at + (sub === 2 ? n - 1 : sub)];
 }
 function layPart(p, said) {
-  const names = parts(p), t = flat(said), exact = names.find((x) => flat(x) === t); if (exact) return exact;
+  const names = parts(p), t = flat(said), exact = names.find((x) => flat(x) === t); if (exact) return exact; const cab = cabPart(p, t); if (cab != null) return cab;
   const inRow = rowPart(p, t); if (inRow != null) return inRow;
   const w = t.split(' '), kind = /\bhanging\b/.test(t) ? 'rod' : w.map(kindOf).find(Boolean), sides = { left: 'Left', leftmost: 'Left', right: 'Right', rightmost: 'Right', middle: 'Middle', center: 'Middle' };
   let g = groups(p.lay); if (kind) g = g.filter((x) => x.k === kind || (['bin', 'box', 'basket'].includes(kind) && ['bin', 'box', 'basket'].includes(x.k)));
@@ -94,7 +105,7 @@ export function readHouse(text, rooms = [], room = '') {
     const last = name.split(' ').pop(), lk = kindOf(last);
     if (!count && lk && many > 1 && /s$/i.test(last)) { kind = lk; count = many; many = 1; } else if (many > 1) name = name.replace(/\S+$/, one(last));
     if (side) name = `${side} ${low(name)}`;
-    const set = out.length + 1; for (const x of copies(name.replace(/\bnight stand\b/i, 'nightstand').replace(/\bbook shel(f|ves)\b/i, 'bookshel$1'), many)) if (!out.some((y) => flat(y.name) === flat(x) && flat(y.room) === flat(room))) out.push({ room, name: x.slice(0, 40), kind, count: Math.min(count, 30), first: ['bin', 'box', 'basket'].includes(kind) ? 'left' : 'top', ...(wall ? { wall } : {}), set });
+    const set = out.length + 1; for (const x of copies(name.replace(/\bnight stand\b/i, 'nightstand').replace(/\bbook shel(f|ves)\b/i, 'bookshel$1'), many)) if (!out.some((y) => flat(y.name) === flat(x) && flat(y.room) === flat(room))) out.push({ room, name: x.slice(0, 40), kind, count: Math.min(count, 30), first: ['bin', 'box', 'basket', 'cabinet'].includes(kind) ? 'left' : 'top', ...(wall ? { wall } : {}), set });
   }
   return out.map(({ set, ...x }) => x);
 }

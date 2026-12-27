@@ -1,7 +1,7 @@
 // Found It: the whole page. Data comes from the found_it_* functions (database.sql); photos from the private bucket.
 import { searchItems, searchLoose } from './search.js';
 import { qrSVG } from './qr.js';
-import { cap, low, the, KINDS, kindOf, parts, partHint, splitSpot, spotOf, copies, readHouse, rows, shortName, cellsOf, kindsOf } from './house.js';
+import { cap, low, the, KINDS, kindOf, parts, partHint, splitSpot, spotOf, copies, readHouse, rows, shortName, cellsOf, kindsOf, shelvesIn, cabinetOf } from './house.js';
 import { flatten, readCorners, readWhole } from './photo.js';
 import { readList, joinHeard, matchPlace, spotName, spotOrder, holder, askFor } from './list.js';
 const URL_ = 'https://nktcagxllusndvldkdxn.supabase.co', KEY_ = 'sb_publishable_XGa9-FO-Ch7ZgxnfE4bEhQ_QFHvUxH1';
@@ -98,6 +98,8 @@ function hero(title, sub, back, extra = '') {
   return `${offline ? '<div class="off">No connection. You can look, but not change anything.</div>' : ''}<header class="hero"><div class="wrap"><div class="bar">${back ? `<button class="back" data-go="${back === '/' ? '' : back}" aria-label="Back">←</button>` : ''}<h1>${title}${sub ? `<small>${sub}</small>` : ''}</h1>${back ? '' : '<button class="link" data-go="family" style="color:inherit;background:rgba(255,255,255,.55)">Family</button>'}</div>${extra}</div></header>`;
 }
 function itemRow(i, showTag = true) { const p = place(i.place); return `<li><button class="item" data-item="${i.id}">${pic(p)}<span class="t"><b>${esc(i.name)}</b>${showTag ? tag(p) : ''}${lent(i)}${i.note ? `<span class="n">${esc(i.note)}</span>` : ''}</span></button></li>`; }
+const within = (rm, spot) => { const s = spot.toLowerCase(), r0 = rm.toLowerCase(); return D.places.filter((p) => p.room.toLowerCase() === r0 && (p.spot.toLowerCase() === s || p.spot.toLowerCase().startsWith(s + ', '))).flatMap((p) => inside(p.id)); };
+const some3 = (t) => (t.length < 4 ? t.join(', ') : `${t.slice(0, 3).join(', ')} and ${t.length - 3} more`);
 const peek = (p) => { const t = inside(p.id).map((i) => i.name); return !t.length ? 'Empty' : t.length < 4 ? t.join(', ') : `${t.slice(0, 3).join(', ')} and ${t.length - 3} more`; };
 function placeRow(p) { return `<li><button class="item" data-go="place-${p.id}">${pic(p)}<span class="t"><b>${esc(p.spot || p.room)}</b><span class="n">${esc(peek(p))}</span></span></button></li>`; }
 function results() {
@@ -214,17 +216,17 @@ function drawPiece(f, o = {}) {
   const plain = o.mini ? `<i class="pt k-none${w.length ? ' has' : ''}"></i>` : o.tap === 'at' ? `<button type="button" class="pt k-none${w.length ? ' has' : ''}${hit ? ' hit' : ''}" data-at="${esc(f.name)}"><b>${ns.length ? 'Anywhere in it' : ''}</b><span>${w.length ? esc(peek(whole)) : ns.length ? '' : 'Tap to add'}</span></button>` : `<span class="pt k-none${hit ? ' hit' : ''}"><b></b><span>${w.length ? esc(peek(whole)) : ''}</span></span>`;
   return `<div class="fx${o.mini ? ' mini' : ''}${Math.max(...main.map((x) => x.length), 1) > 1 ? ' wide' : ''}">${main.map(row).join('')}${more.map(row).join('')}${!ns.length || (w.length && !o.mini) ? plain : ''}</div>`;
 }
-const minOf = (s) => (s.k === 'rod' ? 84 : (s.x ? 1 : s.n) * 46); // how low a section can be and still be read and tapped
+const minOf = (s) => (s.k === 'rod' ? 84 : s.k === 'cabinet' ? 130 : (s.x ? 1 : s.n) * 46); // how low a section can be and still be read and tapped
 const inRow = (x) => cap(x.replace(/^\w+ (\d+) spot (\d+)$/, '$1, $2').replace(/^\w+ (\d+) (left|middle|right)$/, '$1 $2').replace(/^(Top|Middle|Bottom) \w+ (left|middle|right)$/, '$1 $2').replace(/^(Left|Middle|Right) \w+$/, '$1')); // "Shelf 2 left" is "2 left" on the picture
 function drawShaped(f, o) {
   const cs = cellsOf(f.lay), whole = o.rm && atSpot(o.rm, f.name), loose = whole ? inside(whole.id) : [];
   const cell = (c) => {
-    const spot = spotOf(f.name, c.name), p = o.rm && atSpot(o.rm, spot), things = p ? inside(p.id) : [], cls = `pt k-${c.k}${things.length ? ' has' : ''}${o.hit && o.hit.toLowerCase() === spot.toLowerCase() ? ' hit' : ''}`; if (o.mini) return `<i class="${cls}"></i>`;
-    const short = c.k === 'rod' ? 'Hanging' : f.lay[c.c].s[c.s].x && c.k !== 'bin' && f.lay[c.c].s[c.s].n > 1 ? inRow(c.name) : c.name.replace(/^(Left|Middle|Right|Column \d) /, '').replace(/^\w+ (\d+)$/, '$1').replace(/^(Top|Middle|Bottom) .*/, '$1'), text = `<b>${esc(cap(short))}</b><span>${things.length ? esc(peek(p)) : ''}</span>`;
-    return o.tap ? `<button type="button" class="${cls}" data-${o.tap}="${esc(o.tap === 'ws' ? c.name : spot)}" aria-label="${esc(c.name)}${things.length ? ', ' + many(things.length, 'thing') : ', empty'}" ${o.tap === 'ws' ? `aria-pressed="${c.name === o.on}"` : ''}>${text}</button>` : `<span class="${cls}">${text}</span>`;
+    const spot = spotOf(f.name, c.name), cab = c.k === 'cabinet', p = o.rm && atSpot(o.rm, spot), things = cab && o.rm ? within(o.rm, spot) : p ? inside(p.id) : [], cls = `pt k-${c.k}${things.length ? ' has' : ''}${o.hit && (o.hit.toLowerCase() === spot.toLowerCase() || (cab && o.hit.toLowerCase().startsWith(spot.toLowerCase() + ','))) ? ' hit' : ''}`; if (o.mini) return `<i class="${cls}"></i>`;
+    const short = c.k === 'rod' ? 'Hanging' : f.lay[c.c].s[c.s].x && !['bin', 'cabinet'].includes(c.k) && f.lay[c.c].s[c.s].n > 1 ? inRow(c.name) : c.name.replace(/^(Left|Middle|Right|Column \d) /, '').replace(/^\w+ (\d+)$/, '$1').replace(/^(Top|Middle|Bottom) .*/, '$1'), text = `<b>${esc(cap(short))}</b><span>${things.length ? esc(some3(things.map((x) => x.name))) : ''}</span>`;
+    return o.tap ? `<button type="button" class="${cls}" data-${o.tap}="${esc(o.tap === 'ws' ? c.name : spot)}" aria-label="${esc(c.name)}${things.length ? ', ' + many(things.length, 'thing') : ', empty'}" ${o.tap === 'ws' ? `aria-pressed="${c.name === o.on || (cab && String(o.on || '').startsWith(c.name + ','))}"` : ''}>${text}</button>` : `<span class="${cls}">${text}</span>`;
   };
-  const tall = Math.max(230, ...f.lay.map((c) => c.s.reduce((n, s) => n + minOf(s) + 4, 0))), wide = f.lay.reduce((n, c) => n + c.w, 0), least = Math.min(...f.lay.map((c) => c.w)), px = Math.min(460, Math.max(f.lay.length * 130, 112 * wide / least, ...f.lay.map((c) => Math.max(...c.s.map((s) => (s.x ? s.n : 1))) * 104 * wide / c.w)));
-  const body = `<div class="sh" style="${o.mini ? '' : `height:${tall}px;width:min(${Math.round(px)}px,calc(100vw - 88px))`}">${f.lay.map((c, ci) => `<div class="co" style="flex:${c.w} 1 0">${c.s.map((s, si) => `<div class="se${s.x ? ' x' : ''}" style="flex:${s.h} 1 0;${o.mini ? '' : `min-height:${minOf(s)}px`}">${cs.filter((y) => y.c === ci && y.s === si).map(cell).join('')}</div>`).join('')}</div>`).join('')}</div>`;
+  const tall = Math.max(230, ...f.lay.map((c) => c.s.reduce((n, s) => n + minOf(s) + 4, 0))), wide = f.lay.reduce((n, c) => n + c.w, 0), least = Math.min(...f.lay.map((c) => c.w)), px = Math.min(460, Math.max(f.lay.length * 130, 112 * wide / least, ...f.lay.map((c) => Math.max(...c.s.map((s) => (s.x ? s.n * (s.k === 'cabinet' ? 0.85 : 1) : 1))) * 104 * wide / c.w)));
+  const body = `<div class="sh" style="${o.mini ? '' : `height:${tall}px;width:${f.lay.some((c) => c.s.some((s) => s.k === 'cabinet' && s.n > 4)) ? `${Math.round(Math.max(px, ...f.lay.flatMap((c) => c.s.map((s) => (s.k === 'cabinet' ? s.n * 78 : 0)))))}px` : `min(${Math.round(px)}px,calc(100vw - 88px))`}`}">${f.lay.map((c, ci) => `<div class="co" style="flex:${c.w} 1 0">${c.s.map((s, si) => `<div class="se${s.x ? ' x' : ''}" style="flex:${s.h} 1 0;${o.mini ? '' : `min-height:${minOf(s)}px`}">${cs.filter((y) => y.c === ci && y.s === si).map(cell).join('')}</div>`).join('')}</div>`).join('')}</div>`;
   return `<div class="fx shaped${o.mini ? ' mini' : ''}">${body}${loose.length && !o.mini && o.tap === 'at' ? `<button type="button" class="pt k-none has${o.hit && o.hit.toLowerCase() === f.name.toLowerCase() ? ' hit' : ''}" data-at="${esc(f.name)}"><b>Anywhere in it</b><span>${esc(peek(whole))}</span></button>` : ''}</div>`;
 }
 // Where a saved place is, as a little picture; '' when its furniture isn't set up
@@ -271,7 +273,7 @@ function roomPage(x, hit = '') {
   const wall = ([k, n]) => { const fs = x.furn.filter((f) => (f.wall || '') === k); if (!fs.length) return ''; const up = fs.filter((f) => f.up), down = fs.filter((f) => !f.up); return `<h2 class="lab">${x.furn.some((f) => f.wall) || k ? n : 'Furniture'}</h2><div class="wall">${up.length ? `<div class="line high">${up.map(one).join('')}</div>` : ''}${down.length ? `<div class="line">${down.map(one).join('')}</div>` : ''}</div>`; };
   $('app').innerHTML = hero(esc(x.in ? shortName(x) : x.name), [x.in, x.floor].filter(Boolean).map(esc).join(', '), x.in ? esc(roomLink(x.in)) : 'rooms') + `<main class="wrap"><button class="go" data-talkroom="${esc(x.name)}" style="width:100%">${ICON.mic} Say what's in here</button>
     ${x.furn.length ? '<p class="hint" style="margin-top:12px">This is the room from its doorway. Tap a shelf to see or add what\'s on it.</p>' + WALLS.map(wall).join('') : '<div class="card"><p><b>What holds things in here?</b></p><p class="hint" style="margin-top:4px">Add a bookshelf, dresser, nightstand or set of bins, and how many shelves or drawers it has. Then you can tap the exact one.</p></div>'}
-    <div class="card snap"><b>Take a picture of it</b><p class="hint">A bookcase, stacked bins, a dresser, an armoire. The layout gets drawn for you. The photo is read on this device and isn't saved or sent.</p><div class="row"><button class="go" data-snap="cam">Take a photo</button><button class="alt" data-snap="lib">Choose a photo</button></div></div>
+    <div class="card snap"><b>Take a picture of it</b><p class="hint">A bookcase, cabinets, stacked bins, a dresser, an armoire. The layout gets drawn for you. The photo is read on this device and isn't saved or sent.</p><div class="row"><button class="go" data-snap="cam">Take a photo</button><button class="alt" data-snap="lib">Choose a photo</button></div></div>
     <div class="row"><button class="alt" data-newpiece>+ Add furniture or bins</button><button class="alt" data-saypieces>${ICON.mic} Say the furniture</button></div>
     <div class="row"><button class="alt" data-shape>${x.furn.length > 1 ? 'Put pieces together, or build an armoire' : 'Build an armoire or closet system'}</button></div>
     ${cs.length || !x.in ? `<h2 class="lab">Closets</h2><div class="closets">${cs.map((c) => `<button class="clos" data-go="${esc(roomLink(c.name))}"><i class="door"></i><span><b>${esc(shortName(c))}</b><small>${c.n ? many(c.n, 'thing') : 'Empty'}</small></span></button>`).join('')}<button class="clos add" data-newcloset="${esc(x.name)}"><span><b>+ Add a closet</b></span></button></div>` : ''}
@@ -280,17 +282,36 @@ function roomPage(x, hit = '') {
   if (hit) $('app').querySelector('.hit')?.scrollIntoView({ block: 'center', inline: 'center' });
 }
 // What's on one shelf, without leaving the picture
-function shelfSheet(rm, spot) {
+function shelfSheet(rm, spot, swing = true) {
+  const f = roomNamed(rm)?.furn.find((x) => splitSpot([x], spot).part), cab = f && cabinetOf(f, splitSpot([f], spot).part);
+  if (cab && spotOf(f.name, cab.name).toLowerCase() === spot.toLowerCase() && cab.in) { cabinetSheet(rm, f.name, cab.name, swing); return; }
   const show = () => {
     const p = atSpot(rm, spot), things = p ? inside(p.id) : [], s = splitSpot(roomNamed(rm)?.furn, spot), d = dlg(`<h2>${esc(s.part || s.piece || spot)}</h2><p class="hint">${esc([s.part ? s.piece : '', roomText(rm)].filter(Boolean).join(', '))}</p>
       <div style="margin-top:10px">${things.map((i) => `<div class="tight"><button class="t" data-i="${i.id}">${esc(i.name)}${i.note ? `<span>${esc(i.note)}</span>` : ''}${lent(i)}</button></div>`).join('') || '<p class="hint">Nothing here yet.</p>'}</div>
       <form style="display:flex;gap:8px;margin-top:12px"><input class="f" id="put" maxlength="80" placeholder="Add something" aria-label="Add something" autocomplete="off" enterkeyhint="done"><button class="go" style="flex:none;min-height:54px;font-size:17px">Add</button></form>
-      <div class="row"><button class="alt" data-say>${ICON.mic} Say what's here</button>${p ? '<button class="alt" data-more>Photo, label, move</button>' : ''}</div><div class="row"><button class="alt" data-x>Close</button></div>`);
+      ${cab && !cab.in ? `<div class="cl" style="margin-top:12px"><span>Shelves inside it</span>${stepper('in', 0)}</div>` : ''}
+      <div class="row"><button class="alt" data-say>${ICON.mic} Say what's here</button>${p ? '<button class="alt" data-more>Photo, label, move</button>' : ''}</div><div class="row"><button class="alt" data-x>${cab?.in ? 'Back to the cabinet' : 'Close'}</button></div>`);
     d.onclose = null;
-    d.onclick = (e) => { const c = e.target.closest('button')?.dataset; if (!c) return; if (c.i) itemForm(D.items.find((i) => i.id === c.i)); else if ('x' in c) shut(); else if ('more' in c) { shut(); goTo('place-' + p.id); } else if ('say' in c) talk(p?.id || null, rm, spot); };
+    d.onclick = (e) => { const c = e.target.closest('button')?.dataset; if (!c) return; if (c.i) itemForm(D.items.find((i) => i.id === c.i)); else if ('x' in c) { if (cab?.in) cabinetSheet(rm, f.name, cab.name, false); else shut(); } else if (c.inc === 'in') setShelves(rm, f.name, cab.name, 1); else if ('more' in c) { shut(); goTo('place-' + p.id); } else if ('say' in c) talk(p?.id || null, rm, spot); };
     d.querySelector('form').onsubmit = async (e) => { e.preventDefault(); const v = $('put').value.trim(); if (!v) return; if (await act(async () => { const id = await placeAt(rm, spot); await rpc('add', { p_place: id, p_names: [v] }); put('foundIt.last', id); }, 'Saved')) { render(); show(); $('put').focus(); } };
   };
   show();
+}
+
+// A cabinet with its door open: the shelves inside, each a button
+function cabinetSheet(rm, name, cabinet, swing) {
+  const f = roomNamed(rm)?.furn.find((x) => x.name === name), c = f && cabinetOf(f, cabinet); if (!c) { shut(); return; } const base = spotOf(name, c.name), whole = atSpot(rm, base), loose = whole ? inside(whole.id) : [];
+  const d = dlg(`<h2>${esc(c.name)}</h2><p class="hint">${esc([name, roomText(rm)].join(', '))}</p>
+    <div class="opened${swing ? ' swing' : ''}"><i class="leaf"></i><div class="ins2">${shelvesIn(c).map((x) => { const spot = `${base}, ${low(x)}`, p = atSpot(rm, spot), t = p ? inside(p.id) : []; return `<button class="pt${t.length ? ' has' : ''}" data-shelf="${esc(spot)}"><b>${esc(x)}</b><span>${t.length ? esc(some3(t.map((y) => y.name))) : 'Tap to add'}</span></button>`; }).join('')}</div></div>
+    ${loose.length ? `<p class="hint" style="margin-top:12px">Somewhere in it</p>${loose.map((i) => `<div class="tight"><button class="t" data-i="${i.id}">${esc(i.name)}${lent(i)}</button></div>`).join('')}` : ''}
+    <div class="cl" style="margin-top:12px"><span>Shelves inside it</span>${stepper('in', c.in || 0)}</div>
+    <div class="row"><button class="alt" data-say>${ICON.mic} Say what's here</button><button class="alt" data-x>Close</button></div>`);
+  d.onclose = null; d.onclick = (e) => { const s = e.target.closest('button')?.dataset; if (!s) return; if (s.shelf) shelfSheet(rm, s.shelf); else if (s.i) itemForm(D.items.find((i) => i.id === s.i)); else if (s.inc || s.dec) setShelves(rm, name, c.name, s.inc ? 1 : -1); else if ('x' in s) shut(); else if ('say' in s) talk(whole?.id || null, rm, base); };
+}
+async function setShelves(rm, name, cabinet, by) { // one more or one less; things keep their shelf, counting from the top
+  const f = roomNamed(rm)?.furn.find((x) => x.name === name), c = f && cabinetOf(f, cabinet); if (!c) return; const n = Math.max(0, Math.min(8, (c.in || 0) + by)); if (n === (c.in || 0)) return;
+  const lay = f.lay.map((y, ci) => ({ ...y, s: y.s.map((x, si) => (x.k === 'cabinet' ? { ...x, i: Array.from({ length: x.n }, (_, i) => (ci === c.c && si === c.s && i === c.i ? n : x.i?.[i] || 0)) } : x)) })), base = spotOf(name, c.name), was = shelvesIn(c), now = shelvesIn({ in: n });
+  if (await act(() => rpc('house', { p_do: 'shape', p_room: rm, p_arg: { old: name, name, wall: f.wall || '', up: !!f.up, drop: [], lay, moves: was.map((x, i) => [`${base}, ${low(x)}`, now[i] ? `${base}, ${low(now[i])}` : base]) } }), '')) { render(); shelfSheet(rm, base, false); }
 }
 
 // ---- setting up the rooms ----
@@ -331,7 +352,7 @@ async function setupTap(s) {
 
 // ---- furniture ---- what it is, how many shelves or drawers, and which end is number 1
 let dlg2; function sheet(html) { dlg2 ||= document.body.appendChild(document.createElement('dialog')); dlg2.id = 'dlg2'; dlg2.innerHTML = html; if (!dlg2.open) dlg2.showModal(); return dlg2; }
-const TYPES = [['Bookshelf', 'shelf', 5], ['Shelves', 'shelf', 4], ['Dresser', 'drawer', 4], ['Nightstand', 'drawer', 2], ['Storage bins', 'bin', 4], ['Cabinet', 'shelf', 3], ['Shoe rack', 'shelf', 3], ['Desk', 'drawer', 3], ['Drawer tower', 'drawer', 5], ['Closet rod', '', 0]];
+const TYPES = [['Bookshelf', 'shelf', 5], ['Shelves', 'shelf', 4], ['Dresser', 'drawer', 4], ['Nightstand', 'drawer', 2], ['Storage bins', 'bin', 4], ['Cabinets', 'cabinet', 4], ['Cabinet with shelves', 'shelf', 3], ['Shoe rack', 'shelf', 3], ['Desk', 'drawer', 3], ['Drawer tower', 'drawer', 5], ['Closet rod', '', 0]];
 const HOLDS = [['shelf', 'Shelves'], ['drawer', 'Drawers'], ['bin', 'Bins'], ['', 'None of these']];
 const picture = (f) => (parts(f).length ? `<div class="shows">${drawPiece(f)}</div>` : '');
 const usual = (f) => +f.cols || rows(f).main[0]?.length || 1;
@@ -373,7 +394,7 @@ async function shiftPiece(room, name, by) { // past the next piece on the same w
   const fs = roomNamed(room).furn, me = fs.find((x) => x.name === name), row = fs.filter((x) => (x.wall || '') === (me.wall || '') && !!x.up === !!me.up), to = row[row.indexOf(me) + by]; if (!to) { toast('It\'s already at the end of that wall.'); return; }
   const o = fs.map((x) => x.name), i = o.indexOf(name), j = o.indexOf(to.name); [o[i], o[j]] = [o[j], o[i]]; if (await act(() => rpc('house', { p_do: 'order', p_room: room, p_arg: o }), `Now ${by < 0 ? 'left' : 'right'} of ${to.name}`)) render();
 }
-const savePieces = (room, list) => act(async () => { for (const p of list) { if (roomNamed(room)?.furn.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) continue; await rpc('house', { p_do: 'piece', p_room: room, p_arg: p }); } }, list.length > 1 ? `Added ${list.length}` : 'Added');
+const savePieces = (room, list) => act(async () => { for (const p of list) { if (roomNamed(room)?.furn.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) continue; await rpc('house', p.kind === 'cabinet' ? { p_do: 'shape', p_room: room, p_arg: { old: '', name: p.name, wall: p.wall || '', up: !!p.up, drop: [], moves: [], lay: [{ w: 1, s: [{ k: 'cabinet', n: Math.max(1, +p.count || 1), x: true, h: 3, i: [] }] }] } } : { p_do: 'piece', p_room: room, p_arg: p }); } }, list.length > 1 ? `Added ${list.length}` : 'Added');
 async function changePiece(room, name) {
   const old = roomNamed(room)?.furn.find((x) => x.name === name); if (old?.lay?.length) { startShape(roomNamed(room), old); return; }
   const got = old && await pieceForm(room, old); if (!got) return;
@@ -409,15 +430,15 @@ function sayPieces(room) {
 // ---- building a piece section by section ---- columns side by side, each with shelves, a hanging rod, drawers or bins from the top down
 // B: { room, old, name, wall, up, cols: [{ w, s: [{ id, k, n, x, h, was }] }], sel, used, lost, photo }. `was` is the spot each shelf had before, so its things go along.
 let B = null, secNo = 0;
-const PARTS = [['shelf', 'Shelf'], ['rod', 'Hanging rod'], ['drawer', 'Drawers'], ['bin', 'Bins']];
-const sec = (k, n = 1, h = 0, was = []) => ({ id: ++secNo, k, n, x: ['bin', 'box', 'basket'].includes(k), h: h || (k === 'rod' ? 4 : ['bin', 'box', 'basket'].includes(k) ? 1.2 : n), was: Array.from({ length: n }, (_, i) => was[i] || null) });
+const PARTS = [['shelf', 'Shelf'], ['rod', 'Hanging rod'], ['drawer', 'Drawers'], ['bin', 'Bins'], ['cabinet', 'Cabinets']];
+const sec = (k, n = 1, h = 0, was = []) => ({ id: ++secNo, k, n, x: ['bin', 'box', 'basket', 'cabinet'].includes(k), i: [], h: h || (k === 'rod' ? 4 : k === 'cabinet' ? 3 : ['bin', 'box', 'basket'].includes(k) ? 1.2 : n), was: Array.from({ length: n }, (_, i) => was[i] || null) });
 const hangs = (f) => /\b(rod|rail|rack|hang\w*)\b/i.test(f.name);
 function sectionsOf(f) { // a piece made before, as sections from the top down
   const ns = parts(f).map((x) => spotOf(f.name, x)); if (!ns.length) return [sec(hangs(f) ? 'rod' : 'shelf', 1, 0, [f.name])];
   const { more } = rows(f), n1 = ns.length - more.length, main = ns.slice(0, n1); if (f.first === 'bottom') main.reverse(); if (f.first === 'right') main.reverse(); const s = sec(f.kind, n1, 0, main); s.x = ['left', 'right'].includes(f.first); return [s, ...(more.length ? [sec(f.kind2, more.length, 0, ns.slice(n1))] : [])];
 }
 function startShape(rm, old = null) {
-  const cols = old?.lay?.length ? (() => { const cs = cellsOf(old.lay); return old.lay.map((c, ci) => ({ w: c.w, s: c.s.map((x, si) => ({ ...sec(x.k, x.n, x.h, cs.filter((y) => y.c === ci && y.s === si).map((y) => spotOf(old.name, y.name))), x: !!x.x })) })); })() : old ? [{ w: 2, s: sectionsOf(old) }] : [];
+  const cols = old?.lay?.length ? (() => { const cs = cellsOf(old.lay); return old.lay.map((c, ci) => ({ w: c.w, s: c.s.map((x, si) => ({ ...sec(x.k, x.n, x.h, cs.filter((y) => y.c === ci && y.s === si).map((y) => spotOf(old.name, y.name))), x: !!x.x, i: [...(x.i || [])] })) })); })() : old ? [{ w: 2, s: sectionsOf(old) }] : [];
   B = { room: rm.name, old: old?.name || '', name: old?.name || '', wall: old?.wall || '', up: !!old?.up, cols, sel: 0, used: [], lost: [], photo: null, step: '' }; goTo('shape');
 }
 const find = (id) => { for (const [c, col] of B.cols.entries()) { const i = col.s.findIndex((x) => x.id === id); if (i >= 0) return { c, i, s: col.s[i], col }; } return null; };
@@ -442,17 +463,17 @@ function shapePage() {
   const tall = Math.max(ph ? 0 : 340, ...B.cols.map((c) => c.s.reduce((n, s) => n + (ph ? 0 : minOf(s) + 12), 0)));
   const held = (w) => { const p = w && atSpot(B.room, w), n = p ? inside(p.id).length : 0; return n ? peek(p) : ''; };
   const nameBox = `<label for="sn" style="margin-top:0">What do you call it?</label><input class="f" id="sn" maxlength="40" value="${esc(B.name)}" placeholder="James's armoire" autocomplete="off">`;
-  const section = (s, ci, si) => `<div class="se bs${s.x ? ' x' : ''}${s.id === B.sel ? ' on' : ''}" data-sec="${s.id}" style="flex:${s.h} 1 0;min-height:${ph ? 0 : minOf(s)}px"><span class="grip" data-grip="${s.id}" aria-hidden="true">⠿</span>${cs.filter((y) => y.c === ci && y.s === si).map((y, i) => `<span class="pt k-${s.k}${held(s.was[i]) ? ' has' : ''}"><b>${esc(s.k === 'rod' ? 'Hanging' : s.x && s.n > 1 && s.k !== 'bin' ? inRow(y.name) : cap(y.name.replace(/^(Left|Middle|Right|Column \d) (?=\w+ \d|top|middle|bottom|shelf|drawer|bin)/, '')))}</b><span>${esc(held(s.was[i]))}</span></span>`).join('')}</div>`;
+  const section = (s, ci, si) => `<div class="se bs${s.x ? ' x' : ''}${s.id === B.sel ? ' on' : ''}" data-sec="${s.id}" style="flex:${s.h} 1 0;min-height:${ph ? 0 : minOf(s)}px"><span class="grip" data-grip="${s.id}" aria-hidden="true">⠿</span>${cs.filter((y) => y.c === ci && y.s === si).map((y, i) => `<span class="pt k-${s.k}${held(s.was[i]) ? ' has' : ''}"><b>${esc(s.k === 'rod' ? 'Hanging' : s.k === 'cabinet' ? /\d+$/.exec(y.name)?.[0] || y.name : s.x && s.n > 1 && !['bin', 'cabinet'].includes(s.k) ? inRow(y.name) : cap(y.name.replace(/^(Left|Middle|Right|Column \d) (?=\w+ \d|top|middle|bottom|shelf|drawer|bin)/, '')))}</b><span>${esc(held(s.was[i]))}</span></span>`).join('')}</div>`;
   $('app').innerHTML = hero(B.old ? 'Change its shape' : 'Build a piece', esc(roomText(B.room)), esc(roomLink(B.room))) + `<main class="wrap shape">
     ${ph && B.shot ? `<div class="card" style="margin-top:0"><p style="margin-bottom:10px"><b>${esc(B.found)}</b></p>${nameBox}</div>` : ''}
     ${B.cols.length ? `<div class="cv${ph ? ' ph' : ''}" id="cv" style="${ph ? `aspect-ratio:${B.photo.w}/${B.photo.h};background-image:url(${B.photo.url})` : `height:${tall}px`}">${B.cols.map((c, ci) => `${ci ? `<i class="vd" data-vd="${ci}"></i>` : ''}<div class="co" data-c="${ci}" style="flex:${c.w} 1 0">${c.s.map((s, si) => `${si ? `<i class="hd" data-hd="${s.id}"></i>` : ''}${section(s, ci, si)}`).join('')}</div>`).join('')}<div class="ins" id="ins" hidden></div></div>
       <p class="hint" style="margin-top:8px">Tap a part to change it. Hold <b>⠿</b> to drag it anywhere. Drag the lines to resize.</p>` : `<div class="card" style="margin-top:0"><p><b>Build it the way it really looks.</b></p><p class="hint" style="margin-top:4px">Start from a photo, or add the parts yourself: shelves, a hanging rod, drawers and bins, in one or more columns.</p></div>`}
-    ${ph && B.shot ? `<div class="card"><b>Not right?</b><p class="hint">Tap what it is, or mark its corners.</p><div class="chips" style="margin-top:8px">${[['shelf', 'Shelves'], ['bin', 'Bins or boxes'], ['drawer', 'Drawers']].map(([k, n]) => `<button data-sg="${k}" aria-pressed="${B.shot.hint === k}">${n}</button>`).join('')}<button data-sp="again">Mark the corners</button></div></div>` : ''}
+    ${ph && B.shot ? `<div class="card"><b>Not right?</b><p class="hint">Tap what it is, or mark its corners.</p><div class="chips" style="margin-top:8px">${[['shelf', 'Shelves'], ['bin', 'Bins or boxes'], ['drawer', 'Drawers'], ['cabinet', 'Cabinets']].map(([k, n]) => `<button data-sg="${k}" aria-pressed="${B.shot.hint === k}">${n}</button>`).join('')}<button data-sp="again">Mark the corners</button></div></div>` : ''}
     ${at ? `<div class="card tools"><div class="chips">${PARTS.map(([k, n]) => `<button data-sk="${k}" aria-pressed="${at.s.k === k}">${n}</button>`).join('')}</div>${at.s.k === 'rod' ? '' : `<div class="cl"><span>How many</span>${stepper('sec', at.s.n)}</div>`}${at.s.n > 1 && at.s.k !== 'rod' ? `<div class="chips" style="margin-top:8px"><button data-sx="0" aria-pressed="${!at.s.x}">One above the other</button><button data-sx="1" aria-pressed="${!!at.s.x}">Side by side</button></div>` : ''}
       <div class="arrows"><button class="alt" data-sm="up" aria-label="Move up">▲</button><button class="alt" data-sm="down" aria-label="Move down">▼</button><button class="alt" data-sm="left" aria-label="Move left">◀</button><button class="alt" data-sm="right" aria-label="Move right">▶</button><button class="alt" data-sm="split">Split</button><button class="alt warn" data-sm="del">Remove</button></div></div>` : ''}
     <div class="card"><b>Add a part</b><div class="chips" style="margin-top:8px">${PARTS.map(([k, n]) => `<button data-sa="${k}">+ ${n}</button>`).join('')}${B.cols.length ? '<button data-sa="col">+ Column on the right</button>' : ''}</div>
       ${others.length ? `<b style="display:block;margin-top:14px">Already in this room</b><p class="hint">Tap one to make it part of this. Anything saved in it comes along.</p><div class="chips" style="margin-top:8px">${others.map((f) => `<button data-st="${esc(f.name)}">${esc(f.name)}</button>`).join('')}</div>` : ''}</div>
-    <div class="card"><b>${B.cols.length ? 'Match it to a photo' : 'Start from a photo'}</b><p class="hint">Open the doors, stand back and get all of it in. The photo is read on this device and isn't saved or sent anywhere.</p><div class="row"><button class="alt" data-sp="cam">Take a photo</button><button class="alt" data-sp="lib">Choose a photo</button></div>${B.photo ? `<div class="row"><button class="alt" data-sp="hide">${B.photo.hide ? 'Show the photo' : 'Hide the photo'}</button></div>` : ''}</div>
+    <div class="card"><b>${B.cols.length ? 'Match it to a photo' : 'Start from a photo'}</b><p class="hint">Stand back and get all of it in. Open an armoire's doors; kitchen cabinets can stay closed. The photo is read on this device and isn't saved or sent anywhere.</p><div class="row"><button class="alt" data-sp="cam">Take a photo</button><button class="alt" data-sp="lib">Choose a photo</button></div>${B.photo ? `<div class="row"><button class="alt" data-sp="hide">${B.photo.hide ? 'Show the photo' : 'Hide the photo'}</button></div>` : ''}</div>
     ${B.cols.length ? `<div class="card">${ph && B.shot ? '' : nameBox}<label${ph && B.shot ? ' style="margin-top:0"' : ''}>Where in the room? <i>(standing in the doorway)</i></label><div class="chips">${WALLS.slice(0, 5).map(([k, n]) => `<button data-sw="${k}" aria-pressed="${B.wall === k}">${n}</button>`).join('')}</div>${B.old ? '<button class="link warn" data-soff style="margin-top:10px">Take it off the list</button>' : ''}</div>` : ''}</main>
     ${B.cols.length ? '<div class="fab"><div><button class="go" data-ssave>Save</button></div></div>' : ''}`;
   if ($('sn')) $('sn').oninput = () => { B.name = $('sn').value; }; if ($('cv')) wireShape($('cv'));
@@ -477,8 +498,8 @@ function wireShape(cv) {
 }
 async function shapeTap(s) {
   const at = find(B.sel);
-  if (s.sk) { if (at.s.k !== s.sk) { at.s.k = s.sk; if (s.sk === 'rod') resize(at.s, 1); at.s.x = s.sk === 'bin'; } } else if (s.inc) resize(at.s, at.s.n + 1); else if (s.dec) resize(at.s, at.s.n - 1); else if (s.sx) at.s.x = s.sx === '1';
-  else if (s.sa) { if (s.sa === 'col') putSec(sec('shelf', 3), 1, -1, true); else putSec(sec(s.sa, s.sa === 'drawer' ? 2 : 1, B.photo ? 1 : 0)); }
+  if (s.sk) { if (at.s.k !== s.sk) { at.s.k = s.sk; if (s.sk === 'rod') resize(at.s, 1); at.s.x = ['bin', 'cabinet'].includes(s.sk); } } else if (s.inc) resize(at.s, at.s.n + 1); else if (s.dec) resize(at.s, at.s.n - 1); else if (s.sx) at.s.x = s.sx === '1';
+  else if (s.sa) { if (s.sa === 'col') putSec(sec('shelf', 3), 1, -1, true); else putSec(sec(s.sa, s.sa === 'drawer' ? 2 : s.sa === 'cabinet' ? 3 : 1, B.photo ? 1 : 0)); }
   else if (s.st) takeIn(roomNamed(B.room).furn.find((f) => f.name === s.st));
   else if (s.sw != null) B.wall = B.wall === s.sw ? '' : s.sw;
   else if (s.sm === 'del') { at.s.was.forEach((x) => x && B.lost.push(x)); at.col.s.splice(at.i, 1); if (B.photo && at.col.s.length) at.col.s[Math.max(0, at.i - 1)].h += at.s.h; sweep(); B.sel = 0; }
@@ -493,8 +514,9 @@ async function shapeTap(s) {
   else if ('ssave' in s) {
     const name = B.name.replace(/,/g, ' ').replace(/\s+/g, ' ').trim(); if (!name) { $('sn').scrollIntoView({ block: 'center' }); $('sn').focus(); toast('What do you call it?'); return; }
     if (roomNamed(B.room).furn.some((f) => f.name.toLowerCase() === name.toLowerCase() && f.name !== B.old && !B.used.includes(f.name))) { toast('There\'s already something with that name in this room.'); return; }
-    const lay = B.cols.map((c) => ({ w: +c.w.toFixed(2), s: c.s.map((x) => ({ k: x.k, n: x.n, x: !!x.x, h: +x.h.toFixed(2) })) })), was = B.cols.flatMap((c) => c.s.flatMap((x) => x.was)), moves = [...cellsOf(lay).map((c, i) => [was[i], spotOf(name, c.name)]).filter(([x]) => x), ...B.lost.map((x) => [x, name])], rm = B.room;
-    if (await act(() => rpc('house', { p_do: 'shape', p_room: rm, p_arg: { old: B.old, name, wall: B.wall, up: B.up, lay, drop: B.used, moves } }), 'Saved')) { const shot = !!B.photo; B = null; goTo(roomLink(rm)); scrollTo(0, 0); setTimeout(() => { const el = [...document.querySelectorAll('[data-piece]')].find((x) => x.dataset.piece === name); el?.closest('.stand')?.scrollIntoView({ block: 'center' }); if (el && shot) toast('Saved. Tap a shelf to say what\'s on it.'); }, 60); } return;
+    const lay = B.cols.map((c) => ({ w: +c.w.toFixed(2), s: c.s.map((x) => ({ k: x.k, n: x.n, x: !!x.x, h: +x.h.toFixed(2), ...(x.k === 'cabinet' ? { i: Array.from({ length: x.n }, (_, i) => x.i?.[i] || 0) } : {}) })) })), was = B.cols.flatMap((c) => c.s.flatMap((x) => x.was)), moves = [...cellsOf(lay).map((c, i) => [was[i], spotOf(name, c.name)]).filter(([x]) => x), ...B.lost.map((x) => [x, name])], rm = B.room;
+    for (const [from, to] of [...moves]) for (const p of D.places) if (p.room.toLowerCase() === rm.toLowerCase() && p.spot.toLowerCase().startsWith(from.toLowerCase() + ', ')) moves.push([p.spot, to + p.spot.slice(from.length)]); // the shelves inside a cabinet go with it
+    if (await act(() => rpc('house', { p_do: 'shape', p_room: rm, p_arg: { old: B.old, name, wall: B.wall, up: B.up, lay, drop: B.used, moves } }), 'Saved')) { const shot = !!B.photo; B = null; goTo(roomLink(rm)); scrollTo(0, 0); setTimeout(() => { const el = [...document.querySelectorAll('[data-piece]')].find((x) => x.dataset.piece === name); el?.closest('.stand')?.scrollIntoView({ block: 'center' }); if (el && shot) toast(lay.some((c) => c.s.some((x) => x.k === 'cabinet')) ? 'Saved. Tap a cabinet to open it.' : 'Saved. Tap a shelf to say what\'s on it.'); }, 60); } return;
   }
   reshape();
 }
@@ -511,7 +533,7 @@ async function openPhoto(f) {
 async function look() { const mine = B; B.step = 'look'; shapePage(); scrollTo(0, 0); await rest(); if (B !== mine) return; const s = B.shot; useReading(readCorners(s.d, s.w, s.h, s.q, s.hint)); }
 function photoPage() {
   const s = B.shot, D4 = ['top left', 'top right', 'bottom right', 'bottom left']; $('app').innerHTML = hero('Mark the furniture', 'Drag each dot to a corner of it.', '') + `<main class="wrap shape"><div class="crop" id="crop" style="width:min(100%,${(62 * s.w / s.h).toFixed(1)}vh);aspect-ratio:${s.w}/${s.h};background-image:url(${s.url})"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path id="shade" fill-rule="evenodd"/><path id="edge"/></svg>${D4.map((n, i) => `<i class="dot" data-k="${i}" role="img" aria-label="${n} corner"></i>`).join('')}</div>
-    <p class="hint" style="margin-top:10px">Use the inside edges, without open doors. Close enough is fine: you can fix anything next.</p><label>What is it?</label><div class="chips">${[['', 'Not sure'], ['shelf', 'Shelves'], ['bin', 'Bins or boxes'], ['drawer', 'Drawers']].map(([k, n]) => `<button data-ph="${k}" aria-pressed="${s.hint === k}">${n}</button>`).join('')}</div></main><div class="fab"><div><button class="alt" data-pcancel>Back</button><button class="go" data-pfind>Find the shelves</button></div></div>`;
+    <p class="hint" style="margin-top:10px">Use the inside edges, without open doors. Close enough is fine: you can fix anything next.</p><label>What is it?</label><div class="chips">${[['', 'Not sure'], ['shelf', 'Shelves'], ['bin', 'Bins or boxes'], ['drawer', 'Drawers'], ['cabinet', 'Cabinets']].map(([k, n]) => `<button data-ph="${k}" aria-pressed="${s.hint === k}">${n}</button>`).join('')}</div></main><div class="fab"><div><button class="alt" data-pcancel>Back</button><button class="go" data-pfind>Find the shelves</button></div></div>`;
   const el = $('crop'), dots = [...el.querySelectorAll('.dot')], show = () => { dots.forEach((d, i) => { d.style.left = s.q[i][0] * 100 + '%'; d.style.top = s.q[i][1] * 100 + '%'; }); const p = 'M' + s.q.map(([x, y]) => `${(x * 100).toFixed(2)} ${(y * 100).toFixed(2)}`).join('L') + 'Z'; $('shade').setAttribute('d', 'M0 0H100V100H0Z' + p); $('edge').setAttribute('d', p); }; show();
   el.onpointerdown = (e) => {
     const r0 = el.getBoundingClientRect(), px = (e.clientX - r0.left) / r0.width, py = (e.clientY - r0.top) / r0.height, far = (i) => Math.hypot((s.q[i][0] - px) * r0.width, (s.q[i][1] - py) * r0.height), i = [0, 1, 2, 3].sort((x, y) => far(x) - far(y))[0]; if (far(i) > 70) return; e.preventDefault(); const o = [...s.q[i]], x0 = e.clientX, y0 = e.clientY, lim = (v, lo, hi) => Math.min(hi, Math.max(lo, v)); dots[i].classList.add('on');
@@ -519,10 +541,10 @@ function photoPage() {
     const u = () => { dots[i].classList.remove('on'); removeEventListener('pointermove', m); removeEventListener('pointerup', u); removeEventListener('pointercancel', u); }; addEventListener('pointermove', m, { passive: false }); addEventListener('pointerup', u); addEventListener('pointercancel', u);
   };
 }
-const CALLED = { bins: 'Storage bins', bookcase: 'Bookcase', armoire: 'Armoire', drawers: 'Dresser', shelves: 'Shelves' };
+const CALLED = { bins: 'Storage bins', bookcase: 'Bookcase', armoire: 'Armoire', drawers: 'Dresser', shelves: 'Shelves', cabinets: 'Cabinets' };
 function useReading({ what, cols }) {
-  const had = B.cols.length ? Object.fromEntries(cellsOf(B.cols).map((y, i) => [y.name, B.cols.flatMap((z) => z.s.flatMap((x) => x.was))[i]]).filter(([, x]) => x)) : {};
-  B.cols = cols.map((y, i) => ({ w: +((i + 1 < cols.length ? cols[i + 1].x : 1) - (i ? y.x : 0)).toFixed(3) * 10, s: y.parts.map((p) => ({ ...sec(p.kind, p.n, p.h * 10), x: p.n > 1 })) }));
+  const inn = B.cols.flatMap((c) => c.s).find((x) => x.k === 'cabinet')?.i || [], had = B.cols.length ? Object.fromEntries(cellsOf(B.cols).map((y, i) => [y.name, B.cols.flatMap((z) => z.s.flatMap((x) => x.was))[i]]).filter(([, x]) => x)) : {};
+  B.cols = cols.map((y, i) => ({ w: +((i + 1 < cols.length ? cols[i + 1].x : 1) - (i ? y.x : 0)).toFixed(3) * 10, s: y.parts.map((p) => ({ ...sec(p.kind, p.n, p.h * 10), x: p.n > 1 || p.kind === 'cabinet', i: p.kind === 'cabinet' ? [...inn] : [] })) }));
   // shelves this piece had before keep their things when the same one is found again; pieces taken in earlier go back to the list to be placed again
   const mine = (x) => B.old && (x.toLowerCase() === B.old.toLowerCase() || x.toLowerCase().startsWith(B.old.toLowerCase() + ',')); B.used = []; B.lost = B.lost.filter(mine);
   const cs = cellsOf(B.cols); for (const y of cs) { const x = had[y.name]; if (x && mine(x)) { B.cols[y.c].s[y.s].was[y.i] = x; delete had[y.name]; } }
@@ -531,8 +553,8 @@ function useReading({ what, cols }) {
   B.lost.push(...Object.values(had).filter(mine));
   const s = B.shot, W = Math.min(720, Math.round(s.w * (s.q[1][0] - s.q[0][0]))), H = Math.round(W * ((s.q[3][1] - s.q[0][1] + s.q[2][1] - s.q[1][1]) * s.h) / ((s.q[1][0] - s.q[0][0] + s.q[2][0] - s.q[3][0]) * s.w)), rgb = flatten(s.d, s.w, s.h, s.q, W, H), c = document.createElement('canvas'), out = new ImageData(W, H); c.width = W; c.height = H; for (let i = 0; i < W * H; i++) { out.data[i * 4] = rgb[i * 3]; out.data[i * 4 + 1] = rgb[i * 3 + 1]; out.data[i * 4 + 2] = rgb[i * 3 + 2]; out.data[i * 4 + 3] = 255; } c.getContext('2d').putImageData(out, 0, 0);
   B.photo = { url: c.toDataURL('image/jpeg', 0.8), w: W, h: H }; B.step = ''; B.sel = 0; const all = B.cols.flatMap((y) => y.s), n = cellsOf(B.cols).length, one = B.cols.length === 1;
-  B.found = n < 2 ? 'I couldn\'t find the shelves.' : what === 'bins' ? (one ? `Looks like ${n} stacked bins.` : `Looks like ${n} bins.`) : what === 'drawers' ? `Looks like ${n} drawers.` : what === 'armoire' ? `Looks like an armoire: ${B.cols.map((y) => y.s.map((x) => (x.k === 'rod' ? 'a hanging rod' : x.k === 'bin' ? 'bins' : 'a shelf'))).flat().reduce((t, x) => { const last = t[t.length - 1]; if (x === 'a shelf' && /shel/.test(last || '')) t[t.length - 1] = `${(parseInt(last, 10) || 1) + 1} shelves`; else t.push(x); return t; }, []).join(', ')}.` : all.some((x) => x.n > 1) ? `Looks like a bookcase: ${all.length} shelves, ${n} sections in all.` : `Looks like ${B.cols.length > 1 ? `${B.cols.length} columns with ` : ''}${n} shelves${B.cols.length > 1 ? ' in all' : ''}.`;
-  const taken = (x) => roomNamed(B.room).furn.some((f) => f.name.toLowerCase() === x.toLowerCase()); if (!B.name || B.auto === B.name) { let x = CALLED[what], i = 2; while (taken(x)) x = `${CALLED[what]} ${i++}`; B.name = B.auto = x; }
+  B.found = what === 'cabinets' ? `Looks like ${many(n, 'cabinet')}.` : n < 2 ? 'I couldn\'t find the shelves.' : what === 'bins' ? (one ? `Looks like ${n} stacked bins.` : `Looks like ${n} bins.`) : what === 'drawers' ? `Looks like ${n} drawers.` : what === 'armoire' ? `Looks like an armoire: ${B.cols.map((y) => y.s.map((x) => (x.k === 'rod' ? 'a hanging rod' : x.k === 'bin' ? 'bins' : 'a shelf'))).flat().reduce((t, x) => { const last = t[t.length - 1]; if (x === 'a shelf' && /shel/.test(last || '')) t[t.length - 1] = `${(parseInt(last, 10) || 1) + 1} shelves`; else t.push(x); return t; }, []).join(', ')}.` : all.some((x) => x.n > 1) ? `Looks like a bookcase: ${all.length} shelves, ${n} sections in all.` : `Looks like ${B.cols.length > 1 ? `${B.cols.length} columns with ` : ''}${n} shelves${B.cols.length > 1 ? ' in all' : ''}.`;
+  const taken = (x) => roomNamed(B.room).furn.some((f) => f.name.toLowerCase() === x.toLowerCase()); if (!B.name || B.auto === B.name) { const base = what === 'cabinets' && /kitchen/i.test(B.room) ? 'Kitchen cabinets' : CALLED[what]; let x = base, i = 2; while (taken(x)) x = `${base} ${i++}`; B.name = B.auto = x; }
   shapePage(); scrollTo(0, 0);
 }
 
@@ -543,14 +565,14 @@ function whereBox(el, room = '', spot = '') {
     const rs = houseList(), rm = roomNamed(room), f = rm?.furn.find((x) => x.name === piece), ns = f ? parts(f) : [];
     el.innerHTML = `<label>Which room?</label><div class="chips">${rs.map((x) => `<button type="button" data-wr="${esc(x.name)}" aria-pressed="${!extra && x.name === rm?.name}">${esc(x.in ? roomText(x.name) : x.name)}</button>`).join('')}<button type="button" data-wx aria-pressed="${extra}">+ New room</button></div>${extra ? `<input class="f" data-wn maxlength="40" value="${esc(rm ? '' : room)}" placeholder="What's it called?" aria-label="New room" autocomplete="off" style="margin-top:8px">` : ''}
       ${rm || extra ? `<label>What's it in or on? <i>(optional)</i></label><div class="chips">${(rm?.furn || []).map((x) => `<button type="button" data-wp="${esc(x.name)}" aria-pressed="${x.name === piece}">${esc(x.name)}</button>`).join('')}${rm ? '<button type="button" data-wa>+ Add furniture or bins</button>' : ''}<button type="button" data-wo aria-pressed="${own}">Somewhere else</button></div>` : ''}
-      ${ns.length && !own ? `<label>Tap the ${esc(KINDS[f.kind]?.[0] || 'part')} <i>(optional)</i></label><div class="shows">${drawPiece(f, { rm: rm.name, tap: 'ws', on: part })}</div>` : ''}
+      ${ns.length && !own ? `<label>Tap the ${esc(KINDS[f.kind]?.[0] || 'part')} <i>(optional)</i></label><div class="shows">${drawPiece(f, { rm: rm.name, tap: 'ws', on: part })}</div>${(() => { const c = cabinetOf(f, part), in2 = shelvesIn(c); return in2.length ? `<label>Which shelf in it? <i>(optional)</i></label><div class="chips">${in2.map((x) => { const v = `${c.name}, ${low(x)}`; return `<button type="button" data-ws="${esc(v)}" aria-pressed="${v === part}">${esc(x)}</button>`; }).join('')}</div>` : ''; })()}` : ''}
       ${own ? `<input class="f" data-wt maxlength="60" value="${esc(other)}" placeholder="Floor, top of the closet, blue bin" aria-label="Where exactly" autocomplete="off" style="margin-top:8px">` : ''}`;
     const n = el.querySelector('[data-wn]'), t = el.querySelector('[data-wt]'); if (n) n.oninput = () => { room = n.value; }; if (t) t.oninput = () => { other = t.value; };
   };
   el.onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return; const c = b.dataset; if (![...'rxpaos'].some((k) => 'w' + k in c)) return; e.stopPropagation();
     if (c.wr) { if (room !== c.wr) { piece = part = other = ''; own = false; } room = c.wr; extra = false; } else if ('wx' in c) { extra = true; room = piece = part = other = ''; own = false; }
-    else if (c.wp) { if (piece === c.wp && !own) piece = ''; else piece = c.wp; part = other = ''; own = false; } else if (c.ws) part = part === c.ws ? '' : c.ws; else if ('wo' in c) { own = !own; part = other = ''; }
+    else if (c.wp) { if (piece === c.wp && !own) piece = ''; else piece = c.wp; part = other = ''; own = false; } else if (c.ws) part = part === c.ws ? (part.includes(', ') ? part.split(', ')[0] : '') : c.ws; else if ('wo' in c) { own = !own; part = other = ''; }
     else if ('wa' in c) { const g = await pieceForm(room); if (!g || !(await savePieces(room, g))) return; piece = g[0].name; part = other = ''; own = false; }
     draw(); if ('wx' in c) el.querySelector('[data-wn]')?.focus(); else if ('wo' in c && own) el.querySelector('[data-wt]')?.focus();
   };

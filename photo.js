@@ -165,14 +165,50 @@ export function findStack(d, W, H, c = 4) {
 // Straightened and read, given the corners. `hint` as in findLayout.
 export function readCorners(d, W, H, q, hint = '', c = 4, w = 300) {
   const up = (q[3][1] - q[0][1] + q[2][1] - q[1][1]) * H, side = (q[1][0] - q[0][0] + q[2][0] - q[3][0]) * W, h = Math.max(60, Math.min(w * 3, Math.round(w * up / side)));
+  if (hint === 'cabinet') { const r = findDoors(flatten(d, W, H, q, w, h, c), w, h, true), n = r ? r.ws.length : 1; return { what: 'cabinets', cols: [{ x: 0, w: 1, parts: [{ h: 1, kind: 'cabinet', n }] }], q, sure: 1 }; }
   return { ...findLayout(flatten(d, W, H, q, w, h, c), w, h, hint), q, sure: findLayout.sure };
 }
 // The whole photo, with nobody marking anything: only an answer when it's a clear one, or else null and the person marks the corners.
 export function* readWhole(d, W, H, c = 4) {
   const s = findStack(d, W, H, c); if (s) { const r = readCorners(d, W, H, s, '', c); if (r.what === 'bins') return r; } yield;
+  { const w = 300, h = Math.round(w * H / W), r = findDoors(flatten(d, W, H, [[0, 0], [1, 0], [1, 1], [0, 1]], w, h, c), w, h); if (r) return { what: 'cabinets', cols: [{ x: 0, w: 1, parts: [{ h: 1, kind: 'cabinet', n: r.ws.length }] }], q: r.q, sure: 1 }; } yield;
   // two different boxes have to give the same rows
   const seen = []; for (const [l, t, r, b] of [[0.18, 0.05, 0.9, 0.97], [0.2, 0.08, 0.86, 0.93], [0.14, 0.05, 0.92, 0.96], [0.1, 0.08, 0.9, 0.92], [0.15, 0.1, 0.85, 0.9], [0.2, 0.06, 0.8, 0.94]]) {
     const x = readCorners(d, W, H, [[l, t], [r, t], [r, b], [l, b]], 'shelf', c); if (x.sure) { const key = x.cols[0].parts.map((p) => p.n).join(), same = seen.find((y) => y.key === key); if (same) return same.x.sure > x.sure ? same.x : x; seen.push({ key, x }); } yield;
   }
   return null;
+}
+
+// Closed cabinet doors side by side. Their gaps are long upright lines that start and stop together; the panels inside a door are fainter and shorter.
+// → { q: corners of the row of doors, ws: how wide each door is (parts of 1), sure }, or null. `told`: the person said these are cabinets.
+export function findDoors(rgb, w, h, told = false) {
+  const N = w * h, px = new Float32Array(N), gx = new Float32Array(N), gy = new Float32Array(N); for (let i = 0; i < N; i++) px[i] = rgb[i * 3] * 0.299 + rgb[i * 3 + 1] * 0.587 + rgb[i * 3 + 2] * 0.114;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, a = px[i - w - 1], b = px[i - w + 1], c = px[i + w - 1], d = px[i + w + 1]; gx[i] = Math.abs(b + 2 * px[i + 1] + d - a - 2 * px[i - 1] - c) / 8; gy[i] = Math.abs(c + 2 * px[i + w] + d - a - 2 * px[i - w] - b) / 8; }
+  const all = [], gap = Math.max(2, Math.round(h * 0.03)), mid = h / 2, on = (s, y) => s.x + s.t * (y - mid);
+  for (let x0 = 1; x0 < w - 1; x0++) for (let k = -8; k <= 8; k++) {
+    const t = k * 0.02; let best = null, a = -1, last = -1, n = 0, sum = 0; for (let y = 1; y <= h; y++) { let g = 0; if (y < h - 1) { const x = Math.round(x0 + t * (y - mid)); if (x > 0 && x < w - 1) { const i = y * w + x; if (gx[i] > 1.5 && gx[i] > gy[i]) g = gx[i]; } } if (g) { if (a < 0) { a = y; n = 0; sum = 0; } last = y; n++; sum += g; } else if (a >= 0 && (y >= h - 1 || y - last > gap)) { const len = last - a; if (len > h * 0.22 && n / len > 0.75 && (!best || n > best.n)) best = { x: x0, t, a, b: last, n, s: sum / n }; a = -1; } }
+    if (best) all.push(best);
+  }
+  if (!all.length) return null; const longest = Math.max(...all.map((s) => s.b - s.a)), long = all.filter((s) => s.b - s.a > longest * 0.7).map((s) => ({ ...s, v: Math.min(s.s, 14) * (s.b - s.a) / longest })).sort((x, y) => y.v - x.v);
+  // the strongest in each place; a gap between doors often has two or three lines close together
+  const lines = []; for (const s of long) { const y = (s.a + s.b) / 2; if (!lines.some((k) => Math.abs(on(k, y) - on(s, y)) < w * 0.042)) lines.push(s); if (lines.length > 13) break; }
+  const strong = lines.slice(0, 4), med = (l) => [...l].sort((x, y) => x - y)[l.length >> 1], ref = Math.max(...strong.map((s) => s.v)) || 1;
+  // where the doors start and stop: a level (maybe slanting) line through the ends of the strong lines
+  const fit = (get) => { const p = strong.map((s) => [on(s, get(s)), get(s)]); let best = [0, med(p.map((x) => x[1]))], err = Infinity; for (let i = 0; i < p.length; i++) for (let j = 0; j < p.length; j++) { const m = i === j ? 0 : (p[j][1] - p[i][1]) / ((p[j][0] - p[i][0]) || 1); if (Math.abs(m) > 0.2) continue; const c = p[i][1] - m * p[i][0], e = med(p.map((z) => Math.abs(z[1] - m * z[0] - c))) + Math.abs(m) * 2; if (e < err) { err = e; best = [m, c]; } } return { at: (x) => best[0] * x + best[1], err }; };
+  const top = fit((s) => s.a), bot = fit((s) => s.b), cy = (top.at(w / 2) + bot.at(w / 2)) / 2, xs = lines.map((s) => ({ s, x: on(s, cy), v: s.v / ref })).sort((x, y) => x.x - y.x);
+  // which lines are the gaps: strong ones that leave doors of about the same width
+  // past the last gap: another door cut off by the photo looks like the one beside it, a wall doesn't
+  const look = (x0, x1) => { const s = [0, 0, 0]; let n = 0; for (let y = Math.round(cy - (cy - top.at((x0 + x1) / 2)) * 0.8); y < cy + (bot.at((x0 + x1) / 2) - cy) * 0.8; y++) for (let x = Math.round(x0 + (x1 - x0) * 0.2); x < x0 + (x1 - x0) * 0.8; x++) if (y >= 0 && y < h) { const i = (y * w + x) * 3; s[0] += rgb[i]; s[1] += rgb[i + 1]; s[2] += rgb[i + 2]; n++; } return n ? s.map((v) => v / n) : [0, 0, 0]; };
+  const alike = (p, q) => { const lp = p[0] + p[1] + p[2] + 30, lq = q[0] + q[1] + q[2] + 30; return Math.abs(Math.log2(lp / lq)) < 0.45 && Math.hypot(p[0] / lp - q[0] / lq, p[1] / lp - q[1] / lq, p[2] / lp - q[2] / lq) < 0.035; };
+  const c = xs.filter((z) => z.v > 0.28), solid = c.filter((z) => z.v > 0.55 && z.x > w * 0.03 && z.x < w * 0.97), s0 = solid[0], s1 = solid[solid.length - 1], ends = told ? [0.5, 0.5] : [solid.length > 1 && alike(look(0, s0.x), look(s0.x, solid[1].x)) ? 0.5 : -3, solid.length > 1 && alike(look(s1.x, w - 1), look(solid[solid.length - 2].x, s1.x)) ? 0.5 : -3];
+  const edge = [{ x: 0, v: ends[0], out: true }, ...c.filter((z) => z.x > w * 0.03 && z.x < w * 0.97), { x: w - 1, v: ends[1], out: true }], M = edge.length; let win = null;
+  for (let k = 0; k < 1 << M; k++) { const p = edge.filter((_, i) => k >> i & 1); if (p.length < 2 || p.length > 11) continue; const ws = p.slice(1).map((z, i) => z.x - p[i].x), lo = Math.min(...ws), hi = Math.max(...ws); if (lo < w * 0.06) continue; const inside = p.slice(1, -1), missed = c.filter((z) => z.x > p[0].x + 3 && z.x < p[p.length - 1].x - 3 && !p.includes(z)).reduce((t, z) => t + Math.max(0, z.v - 0.55), 0), v = inside.reduce((t, z) => t + z.v - 0.42, 0) + (p[0].v + p[p.length - 1].v) * 0.3 - (1 - lo / hi) * 1.1 - missed * 1.2 + (p[p.length - 1].x - p[0].x) / w * 0.6; if (!win || v > win.v) win = { v, p, ws, lo, hi }; }
+  if (!win) return null; const P = win.p, L = P[0], Z = P[P.length - 1], xAt = (e, y) => (e.s ? on(e.s, y) : e.x), T = (x) => Math.max(0, top.at(x)), D = (x) => Math.min(h, bot.at(x)), full = Z.x - L.x;
+  let busy = 0, n = 0; for (let y = Math.ceil(Math.max(T(L.x), T(Z.x))) + 2; y < Math.min(D(L.x), D(Z.x)) - 2; y++) for (let x = Math.ceil(L.x) + 1; x < Z.x - 1; x++) { n++; if (gx[y * w + x] + gy[y * w + x] > 9) busy++; }
+  let board = 0; for (let f = 0.22; f < 0.78; f += 0.4 / h) { let k = 0, m = 0; for (let x = Math.ceil(L.x) + 2; x < Z.x - 2; x++) { const y = Math.round(top.at(x) + (bot.at(x) - top.at(x)) * f); m++; for (let d = -1; d <= 1; d++) { const i = (y + d) * w + x; if (i > 0 && i < N && gy[i] > 1.5 && gy[i] > gx[i]) { k++; break; } } } if (m) board = Math.max(board, k / m); } // a level board across the middle: shelves, not doors
+  const inner = P.slice(1, -1), tall = (bot.at(w / 2) - top.at(w / 2)) / win.ws.reduce((a, b) => a + b, 0) * win.ws.length;
+  const sure = P.length > 2 && n > 0 && board < 0.5 && busy / n < 0.17 && top.err < h * 0.035 && bot.err < h * 0.035 && win.lo / win.hi > 0.55 && Math.min(...inner.map((z) => z.v)) > 0.45 && tall > 0.75 && full > w * 0.4;
+  findDoors.why = { board, busy: busy / n, top: top.err / h, bot: bot.err / h, even: win.lo / win.hi, weak: Math.min(...inner.map((z) => z.v)), tall, lines: xs.map((z) => `${Math.round(z.x / w * 100)}:${z.v.toFixed(2)}`).join(' ') };
+  if (!sure && !told) return null; const q = told ? null : [[xAt(L, T(L.x)), T(L.x)], [xAt(Z, T(Z.x)), T(Z.x)], [xAt(Z, D(Z.x)), D(Z.x)], [xAt(L, D(L.x)), D(L.x)]].map(([x, y]) => [Math.min(1, Math.max(0, x / w)), Math.min(1, Math.max(0, y / h))]);
+  return { q, ws: win.ws.map((x) => x / full), sure };
 }
