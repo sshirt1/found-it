@@ -1,4 +1,4 @@
-import assert from 'node:assert'; import { parts, partOf, partHint, splitSpot, spotOf, copies, readHouse } from '../house.js';
+import assert from 'node:assert'; import { rows, shortName, parts, partOf, partHint, splitSpot, spotOf, copies, readHouse } from '../house.js';
 let bad = 0; const eq = (a, b, m) => { try { assert.deepEqual(a, b); } catch (e) { bad++; console.log('✗', m, '\n   got ', JSON.stringify(a), '\n   want', JSON.stringify(b)); } };
 const S = (count, first = 'top', kind = 'shelf') => ({ name: 'X', kind, count, first });
 eq(parts(S(3)), ['Top shelf', 'Middle shelf', 'Bottom shelf'], '3'); eq(parts(S(2, 'bottom')), ['Bottom shelf', 'Top shelf'], '2 up'); eq(parts(S(4, 'top', 'drawer')), ['Drawer 1', 'Drawer 2', 'Drawer 3', 'Drawer 4'], '4'); eq(parts(S(1, 'top', 'drawer')), ['Drawer'], '1'); eq(parts(S(2, 'left', 'bin')), ['Bin 1', 'Bin 2'], 'bins'); eq(parts(S(0)), [], '0');
@@ -18,4 +18,8 @@ R("In the parents' room, James's nightstand with one drawer and my wife's nights
 R('a bookshelf on the left with four shelves, a bookshelf on the right with three shelves, a desk', [['Office', 'Left bookshelf', 'shelf', 4], ['Office', 'Right bookshelf', 'shelf', 3], ['Office', 'Desk', '', 0]], ROOMS, 'Office');
 R('two nightstands with two drawers each', [['', 'Left nightstand', 'drawer', 2], ['', 'Right nightstand', 'drawer', 2]]); R('the leftmost bookshelf has five shelves', [['', 'Left bookshelf', 'shelf', 5]]); R('In the garage a workbench with two drawers', [['Garage', 'Workbench', 'drawer', 2]]); R('', []);
 R('in the parents room a dresser with two drawers', [["Parents' room", 'Dresser', 'drawer', 2]], ROOMS); R('parents room, a desk', [["Parents' room", 'Desk', '', 0]], ROOMS);
+const TWO = { ...S(3), kind2: 'drawer', count2: 2 };
+eq(parts(TWO), ['Top shelf', 'Middle shelf', 'Bottom shelf', 'Top drawer', 'Bottom drawer'], 'two kinds'); P(TWO, 'top drawer', 'Top drawer'); P(TWO, 'top shelf', 'Top shelf'); P(TWO, 'drawer 2', 'Bottom drawer'); P(TWO, '2', 'Middle shelf');
+eq(rows(TWO), { main: [[0], [1], [2]], more: [[3], [4]] }, 'rows'); eq(rows({ ...S(6, 'top', 'drawer'), cols: 2 }).main, [[0, 1], [2, 3], [4, 5]], 'dresser'); eq(rows(S(4, 'bottom')).main, [[3], [2], [1], [0]], 'from the bottom'); eq(rows(S(8, 'left', 'bin')).main, [[0, 1, 2, 3], [4, 5, 6, 7]], 'bins'); eq(rows(S(3, 'right', 'bin')).main, [[2, 1, 0]], 'from the right');
+eq([shortName({ name: "Kids' room closet", in: "Kids' room" }), shortName({ name: 'Coat closet', in: 'Hallway' })], ['Closet', 'Coat closet'], 'closet names'); eq(readHouse('a cabinet on the right wall with three shelves', [], 'Kitchen')[0], { room: 'Kitchen', name: 'Cabinet', kind: 'shelf', count: 3, first: 'top', wall: 'right' }, 'wall');
 if (bad) { console.log(bad + ' failed'); process.exit(1); } console.log('house ok');

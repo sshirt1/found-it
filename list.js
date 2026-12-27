@@ -39,12 +39,18 @@ function reader(w, H = []) {
     const all = H.flatMap((x) => (x.furn || []).map((p) => ({ p, room: x.name }))), here = all.filter((x) => flat(x.room) === flat(inRoom));
     const find = (list) => { let best = null; for (const x of list) { const e = spells(i, x.p.name); if (e && (!best || e > best.end)) best = { end: e, piece: x.p, room: x.room, twice: false }; else if (e && e === best?.end) best.twice = true; } return best && !best.twice ? best : null; };
     const full = find(here) || (inRoom ? null : find(all)) || find(all.filter((x) => x.p.name.includes(' '))); if (full) return full;
+    // "the cabinet on the right wall", when the picture says which one that is
+    for (let k = i; k < Math.min(n, i + 3); k++) { if (stop(w[k])) break; const m = f[k + 1] === 'on' && !stop(w[k + 1]) ? (f[k + 2] === 'the' ? 3 : 2) : 0, side = m && { left: 'left', right: 'right', back: 'back', middle: 'middle' }[f[k + m]]; if (!side) continue; const said = f.slice(i, k + 1).map(stem), c = here.filter(({ p }) => { const x = flat(p.name).split(' ').map(stem); return p.wall === side && said.every((y) => x.includes(y)); }); if (c.length === 1) { let e = k + m + 1; while (!stop(w[e - 1]) && ['side', 'wall', 'hand'].includes(f[e])) e++; return { end: e, piece: c[0].p, room: c[0].room }; } }
     // "the dresser" when only one piece here is a dresser
     for (let k = i; k < Math.min(n, i + 3); k++) { const said = f.slice(i, k + 1).map(stem), last = said[said.length - 1]; const c = here.filter(({ p }) => { const x = flat(p.name).split(' ').map(stem); return x[x.length - 1] === last && said.every((y) => x.includes(y)); }); if (c.length === 1 && !kindOf(f[k])) return { end: k + 1, piece: c[0].p, room: c[0].room }; if (stop(w[k])) break; }
     return null;
   }
-  function room(i, prep) {
-    const mine = myRoom(i), any = anyRoom(i, prep); if (mine && (!any || mine.end >= any.end)) return mine; if (!any) return null;
+  // "the closet" is the closet of the room we're in
+  function closet(any, inside) { const top = H.find((r) => flat(r.name) === flat(inside)), base = top?.in || top?.name; if (!base) return ''; const x = flat(any).split(' ').map(stem), c = H.filter((r) => flat(r.in) === flat(base) && x.every((z) => flat(r.name).split(' ').map(stem).includes(z))); return c.length === 1 ? c[0].name : ''; }
+  function room(i, prep, inside = '') {
+    const mine = myRoom(i), any = anyRoom(i, prep); if (any && inside && (!mine || flat(mine.room) === flat(any.room))) { const c = closet(any.room, inside); if (c) return { ...any, room: c }; }
+    if (any && !mine?.room.includes(' ')) { const nq = (y) => flat(y).split(' ').map(stem).join(' '), top = H.find((r) => nq(any.room).startsWith(nq(r.name) + ' ')), c = top && closet(any.room.split(' ').slice(top.name.split(' ').length).join(' '), top.name); if (c) return { ...any, room: c }; } // "the hallway closet" is the "Coat closet" there
+    if (mine && (!any || mine.end >= any.end)) return mine; if (!any) return null;
     const x = flat(any.room).split(' ').map(stem), fit = H.filter((r) => { const y = flat(r.name).split(' ').map(stem); return x.every((z) => y.includes(z)); }); if (fit.length === 1) any.room = fit[0].name; return any; // "the closet" is "Our closet" when there's just one
   }
   function anyRoom(i, prep) {
@@ -86,7 +92,8 @@ function reader(w, H = []) {
       const s = !sp && !(/\b(bin|cabinet|rack|drawers|dresser|cupboard)( on the (far )?(left|right))/.test(f.slice(j, j + 7).join(' ')) && !part && !POS.has(f[j])) && spot(j, (part ? linked : !!prep) && !before);
       if (s && (s.strong || s.side || !part || linked)) { if (s.side) { if (fu) break; fu = s.side; strong = true; } else { sp = s.spot; strong = strong || !!s.strong; } k = last = s.end; continue; }
       if (part && (r || piece) && !sp && !before && /^(drawers?|shelf|shelves|cupboard)$/.test(f[j])) { sp = bare(w[j]); k = last = j + 1; continue; } // "kitchen drawer"
-      const m = !r && room(j, part ? linked : prep); if (m && (part ? linked || clause : prep || clause)) { r = m.room; k = last = m.end; continue; }
+      if (r && linked && !sp && !piece) { const a = anyRoom(j, true), c = a && closet(a.room, r); if (c && flat(c) !== flat(r)) { r = c; k = last = a.end; continue; } }
+      const m = !r && room(j, part ? linked : prep, now.room); if (m && (part ? linked || clause : prep || clause)) { r = m.room; k = last = m.end; continue; }
       let q = j; while ((PLAIN.has(f[q]) || (FADJ.has(f[q]) && (FURN.has(f[q + 1]) || FEND.has(f[q + 1]) || f[q + 1] === 'bin'))) && !stop(w[q])) q++; const sideOf = (e) => (f[e] === 'on' && !stop(w[e - 1]) ? /^(left|right)$/.exec(f[e + 1] === 'the' ? f[e + 2 + (f[e + 2] === 'far' ? 1 : 0)] : '') : null);
       if (!fu && !sp && (prep || clause) && (FURN.has(f[q]) || (q > j && (FEND.has(f[q]) || f[q] === 'bin'))) && sideOf(q + 1)) { fu = `${sideOf(q + 1)[1]} ${bare(w.slice(j, q + 1).join(' '))}`; k = q + 3 + (f[q + 3] === 'far' ? 1 : 0); while (!stop(w[k - 1]) && ['left', 'right', 'side', 'hand', 'wall'].includes(f[k])) k++; last = k; strong = true; continue; }
       if (!fu && (FURN.has(f[q]) || (q > j && FEND.has(f[q]))) && !(part && before && !leads(q + 1)) && !(FURN.has(f[q + 1]) && !stop(w[q]))) { fu = bare(w.slice(j, q + 1).join(' ')); k = last = q + 1; continue; }

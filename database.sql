@@ -50,6 +50,8 @@ alter table found_it.items add column if not exists lent_to text not null defaul
 alter table found_it.items add column if not exists lent_at timestamptz;
 -- the house, room by room: {"closet": {"name": "Closet", "done": false, "furn": [{"name": "Left bookshelf", "kind": "shelf", "count": 5, "first": "top"}]}}
 alter table found_it.families add column if not exists rooms jsonb not null default '{}';
+-- the floors, top one first; a room has "floor", and a closet has "in" (the room it belongs to)
+alter table found_it.families add column if not exists floors jsonb not null default '[]';
 create table if not exists found_it.tries (user_id uuid not null, at timestamptz not null default now());
 create index if not exists tries_user on found_it.tries (user_id, at);
 alter table found_it.families enable row level security;
@@ -96,7 +98,7 @@ declare f uuid := found_it.my_family(); r jsonb;
 begin
   if f is null then return null; end if;
   select jsonb_build_object(
-    'family', jsonb_build_object('id', x.id, 'name', x.name, 'code', x.code, 'mine', x.owner = auth.uid(),
+    'family', jsonb_build_object('id', x.id, 'name', x.name, 'code', x.code, 'mine', x.owner = auth.uid(), 'floors', x.floors,
       'rooms', (select coalesce(jsonb_agg(v order by lower(v->>'name')), '[]') from jsonb_each(x.rooms) e(k, v))),
     'me', found_it.my_name(),
     'members', (select coalesce(jsonb_agg(jsonb_build_object('id', m.user_id, 'name', m.name, 'owner', m.user_id = x.owner, 'me', m.user_id = auth.uid()) order by m.joined_at), '[]') from found_it.members m where m.family_id = f),
@@ -237,20 +239,34 @@ begin
   update found_it.families set rooms = rooms || jsonb_build_object(lower(n), coalesce(rooms->lower(n), '{}') || jsonb_build_object('name', n, 'done', p_state = 'done')) where id = f and (rooms ? lower(n) or (select count(*) from jsonb_object_keys(rooms)) < 60);
 end $$;
 
--- Setting up the house. 'rooms': add these names. 'rename': a room gets a new name, and so do its places.
+-- Setting up the house. 'build': floors and rooms. 'rooms': add these names. 'rename': a room gets a new name, and so do its places.
 -- 'piece': add or change a piece of furniture; p_arg.old is its name until now, p_arg.parts pairs of old and new shelf names. 'unpiece': take one off the list.
 create or replace function public.found_it_house(p_do text, p_room text, p_arg jsonb) returns void language plpgsql security definer set search_path = '' as $$
-declare f uuid := found_it.need(); h jsonb; k text := lower(found_it.clean(p_room, 40)); n text; x text; one jsonb; old text; list jsonb; c int;
+declare f uuid := found_it.need(); h jsonb; k text := lower(found_it.clean(p_room, 40)); n text; x text; one jsonb; old text; list jsonb; c int; fl jsonb; r jsonb; par text;
 begin
-  select rooms into h from found_it.families where id = f for update;
+  select rooms, floors into h, fl from found_it.families where id = f for update;
   if p_do = 'rooms' then
     for x in select found_it.clean(v, 40) from jsonb_array_elements_text(p_arg) v limit 60 loop
       if x <> '' and not h ? lower(x) and (select count(*) from jsonb_object_keys(h)) < 60 then h := h || jsonb_build_object(lower(x), jsonb_build_object('name', x, 'done', false)); end if;
     end loop;
+  elsif p_do = 'build' then -- the floors, and where each room is; rooms that are new are added
+    if jsonb_typeof(p_arg->'floors') = 'array' then select coalesce(jsonb_agg(found_it.clean(v, 30)), '[]') into fl from (select v from jsonb_array_elements_text(p_arg->'floors') v where found_it.clean(v, 30) <> '' limit 8) q; end if;
+    for r in select v from jsonb_array_elements(p_arg->'rooms') v limit 60 loop
+      n := found_it.clean(r->>'name', 40); par := lower(found_it.clean(r->>'in', 40)); if n = '' then continue; end if;
+      if not h ? lower(n) and (select count(*) from jsonb_object_keys(h)) >= 60 then raise exception 'too many places'; end if;
+      -- a closet goes in a room, never in another closet or in itself
+      if par <> '' and (par = lower(n) or not h ? par or coalesce(h->par->>'in', '') <> '' or exists (select 1 from jsonb_each(h) e where lower(e.value->>'in') = lower(n))) then raise exception 'bad closet'; end if;
+      h := h || jsonb_build_object(lower(n), coalesce(h->lower(n), jsonb_build_object('name', n, 'done', false)) || jsonb_build_object('floor', found_it.clean(coalesce(case when par <> '' then h->par->>'floor' end, r->>'floor'), 30), 'in', coalesce(case when par <> '' then h->par->>'name' end, '')));
+      select coalesce(jsonb_object_agg(e.key, case when lower(e.value->>'in') = lower(n) then e.value || jsonb_build_object('floor', h->lower(n)->>'floor') else e.value end), '{}') into h from jsonb_each(h) e;
+    end loop;
+  elsif p_do = 'order' then -- furniture from left to right
+    select coalesce(jsonb_agg(v order by array_position(array(select lower(o) from jsonb_array_elements_text(p_arg) o), lower(v->>'name')), i), '[]') into list from jsonb_array_elements(coalesce(h->k->'furn', '[]')) with ordinality e(v, i);
+    if not h ? k then raise exception 'bad room'; end if; h := jsonb_set(h, array[k, 'furn'], list);
   elsif p_do = 'rename' then
     n := found_it.clean(p_arg->>'name', 40); if n = '' or k = '' then raise exception 'bad room'; end if;
     if lower(n) <> k and (h ? lower(n) or exists (select 1 from found_it.places where family_id = f and lower(room) = lower(n))) then raise exception 'same name'; end if;
     h := (h - k) || jsonb_build_object(lower(n), coalesce(h->k, '{"done": false}') || jsonb_build_object('name', n));
+    select coalesce(jsonb_object_agg(e.key, case when lower(e.value->>'in') = k then e.value || jsonb_build_object('in', n) else e.value end), '{}') into h from jsonb_each(h) e;
     update found_it.places set room = n where family_id = f and lower(room) = k;
   elsif p_do in ('piece', 'unpiece') then
     if k = '' then raise exception 'bad room'; end if;
@@ -259,10 +275,12 @@ begin
       select coalesce(jsonb_agg(v order by i), '[]') into list from jsonb_array_elements(list) with ordinality e(v, i) where lower(v->>'name') <> old;
     else
       n := replace(found_it.clean(p_arg->>'name', 40), ',', ''); c := least(30, greatest(0, coalesce((p_arg->>'count')::int, 0)));
-      if n = '' or coalesce(p_arg->>'kind', '') not in ('', 'shelf', 'drawer', 'bin', 'box', 'basket', 'cubby', 'hook', 'section') or coalesce(p_arg->>'first', 'top') not in ('top', 'bottom', 'left', 'right') then raise exception 'bad piece'; end if;
+      if n = '' or coalesce(p_arg->>'kind', '') not in ('', 'shelf', 'drawer', 'bin', 'box', 'basket', 'cubby', 'hook', 'section') or coalesce(p_arg->>'first', 'top') not in ('top', 'bottom', 'left', 'right')
+        or coalesce(p_arg->>'kind2', '') not in ('', 'shelf', 'drawer', 'bin', 'box', 'basket', 'cubby', 'hook', 'section') or coalesce(p_arg->>'wall', '') not in ('', 'left', 'back', 'right', 'front', 'middle') then raise exception 'bad piece'; end if;
       if lower(n) <> old and exists (select 1 from jsonb_array_elements(list) v where lower(v->>'name') = lower(n)) then raise exception 'same name'; end if;
       if jsonb_array_length(list) >= 40 then raise exception 'too many places'; end if;
-      select jsonb_build_object('name', n, 'kind', coalesce(p_arg->>'kind', ''), 'count', c, 'first', coalesce(p_arg->>'first', 'top')) into x;
+      select jsonb_build_object('name', n, 'kind', coalesce(p_arg->>'kind', ''), 'count', c, 'first', coalesce(p_arg->>'first', 'top'), 'wall', coalesce(p_arg->>'wall', ''), 'up', coalesce((p_arg->>'up')::boolean, false),
+        'cols', least(8, greatest(0, coalesce((p_arg->>'cols')::int, 0))), 'kind2', coalesce(p_arg->>'kind2', ''), 'count2', least(30, greatest(0, coalesce((p_arg->>'count2')::int, 0)))) into x;
       if exists (select 1 from jsonb_array_elements(list) v where lower(v->>'name') = old) then
         select jsonb_agg(case when lower(v->>'name') = old then x::jsonb else v end order by i) into list from jsonb_array_elements(list) with ordinality e(v, i);
       else list := list || jsonb_build_array(x::jsonb); end if;
@@ -276,7 +294,7 @@ begin
     end if;
     h := h || jsonb_build_object(k, one || jsonb_build_object('furn', list));
   else raise exception 'bad room'; end if;
-  update found_it.families set rooms = h where id = f;
+  update found_it.families set rooms = h, floors = fl where id = f;
 end $$;
 
 -- ---- photos ----

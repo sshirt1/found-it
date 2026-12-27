@@ -45,6 +45,14 @@ do $$ declare a jsonb; q uuid; q2 uuid; begin
   perform pg_temp.fails($q$ select public.found_it_house('rename', 'Closet', '{"name": "Garage"}') $q$, 'same name');
   perform public.found_it_house('rename', 'closet', '{"name": "Our closet"}'); perform public.found_it_room_mark('Our closet', 'done'); a := public.found_it_all();
   assert (select count(*) from jsonb_array_elements(a->'places') p where p->>'room' = 'Our closet') = 2; assert (select jsonb_array_length(r->'furn') from jsonb_array_elements(a->'family'->'rooms') r where r->>'name' = 'Our closet') = 2, 'marking a room keeps its furniture';
+  perform public.found_it_house('build', '', '{"floors": ["Upstairs", "Main floor", ""], "rooms": [{"name": "Bedroom 1", "floor": "Upstairs"}, {"name": "Our closet", "in": "bedroom 1"}, {"name": "Hallway", "floor": "Main floor"}]}');
+  a := public.found_it_all()->'family'; assert a->'floors' = '["Upstairs", "Main floor"]'; assert (select (r->>'in') || (r->>'floor') || jsonb_array_length(r->'furn') || (r->>'done') from jsonb_array_elements(a->'rooms') r where r->>'name' = 'Our closet') = 'Bedroom 1Upstairs2true', a::text;
+  perform pg_temp.fails($q$ select public.found_it_house('build', '', '{"rooms": [{"name": "Hallway", "in": "Our closet"}]}') $q$, 'bad closet');
+  perform pg_temp.fails($q$ select public.found_it_house('build', '', '{"rooms": [{"name": "Bedroom 1", "in": "Hallway"}]}') $q$, 'bad closet');
+  perform public.found_it_house('build', '', '{"rooms": [{"name": "bedroom 1", "floor": "Main floor"}]}'); perform public.found_it_house('rename', 'Bedroom 1', '{"name": "Parents room"}'); a := public.found_it_all()->'family';
+  assert jsonb_array_length(a->'floors') = 2 and (select (r->>'in') || (r->>'floor') from jsonb_array_elements(a->'rooms') r where r->>'name' = 'Our closet') = 'Parents roomMain floor', a::text;
+  perform public.found_it_house('order', 'our closet', '["shoe rack", "James''s shelf"]'); perform public.found_it_house('piece', 'Our closet', '{"old": "Shoe rack", "name": "Shoe rack", "kind": "shelf", "count": 3, "wall": "left", "up": true, "cols": 2, "kind2": "drawer", "count2": 2}');
+  a := (select r->'furn' from jsonb_array_elements(public.found_it_all()->'family'->'rooms') r where r->>'name' = 'Our closet'); assert a->0->>'name' = 'Shoe rack' and a->0->>'wall' = 'left' and (a->0->>'count2')::int = 2 and (a->0->>'up')::boolean, 'order ' || a::text;
   perform public.found_it_house('unpiece', 'Our closet', '{"old": "Shoe rack"}'); perform public.found_it_place_delete(q); perform public.found_it_place_delete(q2);
   assert (select jsonb_array_length(r->'furn') from jsonb_array_elements(public.found_it_all()->'family'->'rooms') r where r->>'name' = 'Our closet') = 1;
 end $$;
