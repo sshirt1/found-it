@@ -1,6 +1,7 @@
 // Found It: the whole page. Data comes from the found_it_* functions (database.sql); photos from the private bucket.
 import { searchItems, searchLoose } from './search.js';
 import { qrSVG } from './qr.js';
+import { cap, low, the, KINDS, kindOf, parts, partHint, splitSpot, spotOf, copies, readHouse } from './house.js';
 import { readList, joinHeard, matchPlace, spotName, spotOrder, holder, askFor } from './list.js';
 const URL_ = 'https://nktcagxllusndvldkdxn.supabase.co', KEY_ = 'sb_publishable_XGa9-FO-Ch7ZgxnfE4bEhQ_QFHvUxH1';
 const sb = window.supabase.createClient(URL_, KEY_, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'found-it-auth' } });
@@ -24,7 +25,7 @@ const day = (t) => { const d = new Date(t); return d.toLocaleDateString(undefine
 
 // ---- talking to the server ----
 const SAY = [[/failed to fetch|network|load failed/i, 'No connection right now. Try again when you\'re back online.'], [/too many tries/, 'Too many wrong codes. Try again in an hour.'], [/family is full/, 'That family already has 20 people.'],
-  [/too many places/, 'You\'ve reached 300 places. Delete one to add more.'], [/too many things/, 'You\'ve reached 3,000 things. Delete some to add more.'], [/not found/, 'Someone in your family just deleted that.'], [/no family/, 'You\'re no longer in this family.'], [/rate limit/i, 'Too many new people from here at once. Try again in a little while.'], [/owner only/, 'Only the person who runs the family can do that.']];
+  [/too many places/, 'You\'ve reached 300 places. Delete one to add more.'], [/too many things/, 'You\'ve reached 3,000 things. Delete some to add more.'], [/not found/, 'Someone in your family just deleted that.'], [/no family/, 'You\'re no longer in this family.'], [/rate limit/i, 'Too many new people from here at once. Try again in a little while.'], [/same name/, 'That name is already taken.'], [/bad (piece|room)/, 'That name can\'t be used. Try another one.'], [/owner only/, 'Only the person who runs the family can do that.']];
 const friendly = (e) => { const m = e?.message || String(e); return (SAY.find(([r]) => r.test(m)) || [0, 'That didn\'t work. Please try again.'])[1]; };
 async function rpc(fn, args) { const { data, error } = await sb.rpc('found_it_' + fn, args); if (error) throw error; return data; }
 // Each device makes its own sign-in by itself, so nobody needs an email or a password.
@@ -47,7 +48,10 @@ async function act(fn, done) {
   if (busy) return false; busy = true; document.body.style.cursor = 'progress';
   try { await fn(); await load(); if (done) toast(done); return true; } catch (e) { console.warn(e); toast(friendly(e)); return false; } finally { busy = false; document.body.style.cursor = ''; }
 }
-let tt; function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => { $('toast').hidden = true; }, 3200); }
+let tt; function toast(t) { // shown on top of an open pop-up too
+  const el = $('toast'), up = 'popover' in el; if (up) { el.popover = 'manual'; try { el.hidePopover(); } catch (e) { /* */ } } el.textContent = t; el.hidden = false; if (up) try { el.showPopover(); } catch (e) { /* */ }
+  clearTimeout(tt); tt = setTimeout(() => { if (up) try { el.hidePopover(); } catch (e) { /* */ } el.hidden = true; }, 3200);
+}
 
 // ---- photos: made small here (no location data is kept), one per place ----
 async function shrink(file) {
@@ -113,6 +117,8 @@ function results() {
 function render() {
   const w = where(), app = $('app');
   if (!D) return start();
+  if (w === 'setup' || (!(D.family.rooms || []).length && !/^(place-|family)/.test(w))) return setupPage();
+  if (w.startsWith('room-')) { const x = roomNamed(decodeURIComponent(w.slice(5))); if (x) return roomPage(x); }
   if (w.startsWith('place-') && place(w.slice(6))) {
     const p = place(w.slice(6)), things = inside(p.id);
     app.innerHTML = hero(esc(p.spot || p.room), p.spot ? esc(p.room) : '', '/') + `<main class="wrap">
@@ -147,8 +153,7 @@ function family() {
 let answer = '', endAsk = null;
 const placesFor = ({ room: r, spot: s }) => { const one = matchPlace(D.places, r, s); if (one && s) return [one]; const has = (x, y) => x.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter(Boolean).every((w) => y.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').includes(w)); return D.places.filter((p) => (!r || has(r, p.room)) && (!s || has(s, p.spot))).sort((x, y) => spotOrder(x.spot, y.spot)); };
 const plural = (n) => /[^s]s$/i.test(n.trim()) && !/^an? /i.test(n);
-const low = (s) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
-const spoken = (p) => `in the ${low(p.room)}${p.spot ? ', ' + low(p.spot) : ''}`;
+const spoken = (p) => `in ${the(p.room)}${p.spot ? ', ' + low(p.spot) : ''}`;
 const listed = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
 function reply(text) { // what to search for, and the answer in words
   const said = askFor(text);
@@ -181,22 +186,151 @@ function askAloud() {
 }
 
 // ---- rooms to go through ----
-const roomList = () => { const m = new Map(); for (const x of D.family.rooms || []) m.set(x.name.toLowerCase(), { ...x, listed: true }); for (const p of D.places) if (!m.has(p.room.toLowerCase())) m.set(p.room.toLowerCase(), { name: p.room, done: false }); return [...m.values()].map((x) => { const ps = D.places.filter((p) => p.room.toLowerCase() === x.name.toLowerCase()); return { ...x, spots: ps.length, n: ps.reduce((k, p) => k + inside(p.id).length, 0) }; }); };
+const roomList = () => { const m = new Map(); for (const x of D.family.rooms || []) m.set(x.name.toLowerCase(), { ...x, furn: x.furn || [], listed: true }); for (const p of D.places) if (!m.has(p.room.toLowerCase())) m.set(p.room.toLowerCase(), { name: p.room, done: false, furn: [] }); return [...m.values()].map((x) => { const ps = D.places.filter((p) => p.room.toLowerCase() === x.name.toLowerCase()); return { ...x, spots: ps.length, n: ps.reduce((k, p) => k + inside(p.id).length, 0) }; }); };
+const roomNamed = (n) => roomList().find((x) => x.name.toLowerCase() === String(n || '').toLowerCase());
+const roomLink = (n) => 'room-' + encodeURIComponent(n);
 const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function roomsCard() {
   const rs = roomList(), done = rs.filter((x) => x.done).length;
-  if (!rs.length) return '<button class="card prog" data-go="rooms" style="margin-top:0"><b>Make a list of rooms</b><span class="hint">Do one at a time and see how far you\'ve come.</span></button>';
   return `<button class="card prog" data-go="rooms" style="margin-top:0"><b>${done === rs.length ? 'Every room is done!' : `${done} of ${many(rs.length, 'room')} done`}</b><span class="meter"><i style="width:${done / rs.length * 100}%"></i></span></button>`;
 }
 function roomsPage() {
-  const rs = roomList().sort((x, y) => x.done - y.done || y.n - x.n || x.name.localeCompare(y.name)), done = rs.filter((x) => x.done).length, more = MORE.filter((r) => !rs.some((x) => x.name.toLowerCase() === r.toLowerCase()));
-  $('app').innerHTML = hero('Rooms', rs.length ? `${done} of ${rs.length} done` : '', '/') + `<main class="wrap">
-    ${rs.length ? `<div class="meter big"><i style="width:${done / rs.length * 100}%"></i></div>` : '<p class="hint" style="margin-bottom:12px">Pick the rooms you want to go through. Then do one whenever you have a few minutes.</p>'}
-    ${rs.map((x) => `<div class="card room ${x.done ? 'did' : ''}"><div class="t"><b>${esc(x.name)}</b><span class="hint">${x.spots ? `${many(x.spots, 'spot')}, ${many(x.n, 'thing')}` : 'Not started'}</span></div><button class="chk" data-mark="${esc(x.name)}" data-to="${x.done ? 'todo' : 'done'}" aria-pressed="${x.done}">${x.done ? '✓ Done' : 'Mark done'}</button><div class="row"><button class="alt" data-talkroom="${esc(x.name)}">${ICON.mic} Say a list</button>${x.spots ? `<button class="alt" data-see="${esc(x.name)}">See it</button>` : `<button class="alt warn" data-mark="${esc(x.name)}" data-to="gone">Remove</button>`}</div></div>`).join('')}
-    <div class="card"><h2 style="font-size:21px">Add a room</h2><div class="chips" style="margin-top:10px">${more.map((r) => `<button data-mark="${r}" data-to="todo">+ ${r}</button>`).join('')}</div><form data-room-new style="display:flex;gap:8px;margin-top:12px"><input class="f" id="nr" maxlength="40" placeholder="Another room" aria-label="Another room" autocomplete="off"><button class="go" style="flex:none;min-height:54px;font-size:17px">Add</button></form></div>
-    ${D.places.length ? '<div class="row"><button class="alt" data-go="labels">Print labels for shelves and bins</button></div>' : ''}</main>`;
+  const rs = roomList().sort((x, y) => x.done - y.done || x.name.localeCompare(y.name, undefined, { numeric: true })), done = rs.filter((x) => x.done).length;
+  $('app').innerHTML = hero('Rooms', `${done} of ${rs.length} done`, '/') + `<main class="wrap">
+    <div class="meter big"><i style="width:${done / rs.length * 100}%"></i></div>
+    ${rs.map((x) => `<div class="card room ${x.done ? 'did' : ''}"><button class="t" data-go="${esc(roomLink(x.name))}"><b>${esc(x.name)}</b><span class="hint">${[x.furn.length ? many(x.furn.length, 'piece') + ' of furniture' : '', x.n ? many(x.n, 'thing') : 'nothing saved yet'].filter(Boolean).join(', ')}</span></button><button class="chk" data-mark="${esc(x.name)}" data-to="${x.done ? 'todo' : 'done'}" aria-pressed="${!!x.done}">${x.done ? '✓ Done' : 'Mark done'}</button><div class="row"><button class="alt" data-talkroom="${esc(x.name)}">${ICON.mic} Say a list</button><button class="alt" data-go="${esc(roomLink(x.name))}">Open</button></div></div>`).join('')}
+    <div class="row"><button class="alt" data-go="setup">+ Add rooms</button>${D.places.length ? '<button class="alt" data-go="labels">Print labels</button>' : ''}</div></main>`;
 }
-const MORE = ['Kitchen', 'Garage', 'Basement', 'Attic', 'Storage room', 'Hall closet', 'Main bedroom', 'Kids\' room', 'Bathroom', 'Laundry room', 'Office', 'Living room', 'Shed'];
+// One room: its furniture with every shelf, and anything kept elsewhere in it
+function roomPage(x) {
+  const ps = D.places.filter((p) => p.room.toLowerCase() === x.name.toLowerCase()).sort((m, n) => spotOrder(m.spot, n.spot)), took = new Set();
+  const at = (spot) => { const p = ps.find((y) => y.spot.toLowerCase() === spot.toLowerCase()); if (p) took.add(p.id); return p; };
+  const cell = (spot, name, hint) => { const p = at(spot), n = p ? inside(p.id).length : 0; return `<button data-at="${esc(spot)}" class="${n ? 'has' : ''}"><b>${esc(name)}${hint ? ` <i>(${hint})</i>` : ''}</b><span>${n ? esc(peek(p)) : 'Empty'}</span></button>`; };
+  const cards = x.furn.map((f) => { const own = at(f.name), cells = parts(f).map((s, i) => cell(spotOf(f.name, s), s, partHint(f, i))), more = ps.filter((p) => { const s = splitSpot([f], p.spot); return s.piece && s.other; }).map((p) => cell(p.spot, splitSpot([f], p.spot).other)); return `<div class="card piece"><div class="tight"><b class="t">${esc(f.name)}</b><button class="link" data-piece="${esc(f.name)}">Change</button></div><div class="cells ${['left', 'right'].includes(f.first) ? 'across' : ''}">${cells.join('')}${more.join('')}${(own && inside(own.id).length) || !(cells.length + more.length) ? cell(f.name, cells.length ? 'Anywhere in it' : 'In it') : ''}</div></div>`; }).join('');
+  const rest = ps.filter((p) => !took.has(p.id));
+  $('app').innerHTML = hero(esc(x.name), x.done ? 'Done' : '', 'rooms') + `<main class="wrap"><button class="go" data-talkroom="${esc(x.name)}" style="width:100%">${ICON.mic} Say what's in here</button>
+    ${cards || '<div class="card"><p><b>What holds things in this room?</b></p><p class="hint" style="margin-top:4px">Add a bookshelf, dresser, nightstand or set of bins, and how many shelves or drawers it has. Then you can pick the exact one.</p></div>'}
+    <div class="row"><button class="alt" data-newpiece>+ Add furniture or bins</button><button class="alt" data-saypieces>${ICON.mic} Say the furniture</button></div>
+    ${rest.length ? `<h2 class="lab">${x.furn.length ? 'Somewhere else in here' : 'Places'}</h2><ul class="list two">${rest.map(placeRow).join('')}</ul>` : ''}
+    <div class="row" style="margin-top:22px"><button class="alt" data-renameroom="${esc(x.name)}">Rename</button><button class="alt" data-mark="${esc(x.name)}" data-to="${x.done ? 'todo' : 'done'}">${x.done ? 'Not done after all' : 'Mark done'}</button>${ps.length ? '' : `<button class="alt warn" data-mark="${esc(x.name)}" data-to="gone">Remove</button>`}</div></main>`;
+}
+
+// ---- setting up the rooms ----
+const KNOWN = ['Bedroom', 'Bathroom', 'Kitchen', 'Living room', 'Dining room', 'Closet', 'Storage room', 'Laundry room', 'Basement', 'Office', 'Playroom', 'Hallway', 'Pantry', 'Mudroom', 'Garage', 'Attic', 'Shed'];
+const EG = { Bedroom: ['Parents\' room', 'Kids\' room', 'Guest room'], Bathroom: ['Upstairs bathroom', 'Kids\' bathroom'], Closet: ['Hall closet', 'Coat closet', 'Linen closet'] };
+let Z = null;
+const stepper = (key, n) => `<span class="step"><button type="button" data-dec="${esc(key)}" aria-label="One less" ${n ? '' : 'disabled'}>−</button><b>${n}</b><button type="button" data-inc="${esc(key)}" aria-label="One more">+</button></span>`;
+function setupPage() {
+  const have = roomList(), first = !(D.family.rooms || []).length; Z ||= { n: {}, extra: [], step: 1, names: {} };
+  const total = Object.values(Z.n).reduce((x, y) => x + y, 0) + Z.extra.length;
+  const ask = KNOWN.flatMap((k) => (Z.n[k] > 1 || (Z.n[k] && EG[k]) ? Array.from({ length: Z.n[k] }, (_, i) => [k, i]) : []));
+  if (Z.step === 1) $('app').innerHTML = hero(first ? 'Your rooms' : 'Add rooms', first ? 'Pick what you have. Only these will show up later.' : '', first ? '' : 'rooms') + `<main class="wrap" id="setup">
+    ${have.length ? `<p class="hint" style="margin-bottom:10px">Already here: ${esc(have.map((x) => x.name).join(', '))}.</p>` : ''}
+    <div class="card" style="margin-top:0">${KNOWN.map((k) => `<div class="tight ${Z.n[k] ? 'yes' : ''}"><button class="t" data-inc="${k}">${k}</button>${stepper(k, Z.n[k] || 0)}</div>`).join('')}</div>
+    <div class="card"><label for="nr" style="margin-top:0">Something else</label><form data-room-new style="display:flex;gap:8px"><input class="f" id="nr" maxlength="40" placeholder="Sunroom" autocomplete="off"><button class="go" style="flex:none;min-height:54px;font-size:17px">Add</button></form>${Z.extra.length ? `<div class="chips" style="margin-top:10px">${Z.extra.map((x, i) => `<button data-unextra="${i}">${esc(x)} ✕</button>`).join('')}</div>` : ''}</div></main>
+    <div class="fab"><div><button class="go" data-setup="${ask.length ? 'names' : 'save'}" ${total || (first && have.length) ? '' : 'disabled'}>${ask.length ? 'Next: name them' : total ? `Save ${many(total, 'room')}` : have.length ? 'Keep these rooms' : 'Pick your rooms'}</button></div></div>`;
+  else $('app').innerHTML = hero('Name your rooms', 'Use the names your family says.', '') + `<main class="wrap" id="setup"><div class="card" style="margin-top:0">${ask.map(([k, i]) => { const id = `${k} ${i + 1}`, eg = EG[k]; return `<label for="z-${esc(id)}">${Z.n[k] > 1 ? id : k}</label><input class="f" id="z-${esc(id)}" data-z="${esc(id)}" maxlength="40" value="${esc(Z.names[id] || '')}" placeholder="${esc(eg?.[i] || (eg ? `${k} ${i + 1}` : id))}" autocomplete="off">`; }).join('')}<p class="hint" style="margin-top:12px">Leave one empty to call it by its number. You can change names later.</p></div></main>
+    <div class="fab"><div><button class="alt" data-setup="back">Back</button><button class="go" data-setup="save">Save ${many(total, 'room')}</button></div></div>`;
+}
+async function setupTap(s) {
+  const keepNames = () => document.querySelectorAll('[data-z]').forEach((i) => { Z.names[i.dataset.z] = i.value.trim(); });
+  if (s.inc) Z.n[s.inc] = Math.min(9, (Z.n[s.inc] || 0) + 1); else if (s.dec) Z.n[s.dec] = Math.max(0, (Z.n[s.dec] || 0) - 1); else if (s.unextra) Z.extra.splice(+s.unextra, 1);
+  else if (s.setup === 'names') { Z.step = 2; scrollTo(0, 0); } else if (s.setup === 'back') { keepNames(); Z.step = 1; }
+  else if (s.setup === 'save') {
+    keepNames(); const have = new Set(roomList().map((x) => x.name.toLowerCase())), all = [];
+    for (const k of KNOWN) for (let i = 0; i < (Z.n[k] || 0); i++) { let v = Z.names[`${k} ${i + 1}`] || ''; if (!v) { v = Z.n[k] > 1 || have.has(k.toLowerCase()) ? `${k} ${i + 1}` : k; for (let j = i + 2; have.has(v.toLowerCase()); j++) v = `${k} ${j}`; } all.push(v); }
+    all.push(...Z.extra); const seen = new Set(have); for (const v of all) { if (seen.has(v.toLowerCase())) { toast(`You have two called “${v}”. Give one another name.`); return; } seen.add(v.toLowerCase()); }
+    const first = !(D.family.rooms || []).length; if (await act(() => rpc('house', { p_do: 'rooms', p_room: '', p_arg: [...roomList().map((x) => x.name), ...all] }), first ? 'Your rooms are ready' : 'Added')) { Z = null; goTo('rooms'); scrollTo(0, 0); } return;
+  }
+  const y = scrollY; setupPage(); if (!s.setup) scrollTo(0, y);
+}
+
+// ---- furniture ---- what it is, how many shelves or drawers, and which end is number 1
+let dlg2; function sheet(html) { dlg2 ||= document.body.appendChild(document.createElement('dialog')); dlg2.id = 'dlg2'; dlg2.innerHTML = html; if (!dlg2.open) dlg2.showModal(); return dlg2; }
+const TYPES = [['Bookshelf', 'shelf', 5], ['Shelves', 'shelf', 4], ['Dresser', 'drawer', 4], ['Nightstand', 'drawer', 2], ['Storage bins', 'bin', 4], ['Cabinet', 'shelf', 3], ['Shoe rack', 'shelf', 3], ['Desk', 'drawer', 3], ['Drawer tower', 'drawer', 5], ['Closet rod', '', 0]];
+const HOLDS = [['shelf', 'Shelves'], ['drawer', 'Drawers'], ['bin', 'Bins'], ['', 'None of these']];
+const picture = (f) => { const ns = parts(f); if (!ns.length) return ''; const flip = ['bottom', 'right'].includes(f.first), o = ns.map((x, i) => `<span class="${i === 0 ? 'no1' : ''}">${esc(x)}</span>`); if (flip) o.reverse(); return `<div class="pict ${['left', 'right'].includes(f.first) ? 'across' : ''}">${o.join('')}</div>`; };
+// Resolves to the pieces described (several when there are more of the same), 'gone', or null
+function pieceForm(room, old = null) {
+  return new Promise((done) => {
+    const f = old ? { ...old } : { name: '', kind: 'shelf', count: 3, first: 'top' }; let many1 = 1, end = null, typed = !!old;
+    const draw = () => {
+      const keep = dlg2?.open ? dlg2.scrollTop : 0, d = sheet(`<form><h2>${old ? 'Change this' : `Add to ${esc(low(room) === room ? room : the(room))}`}</h2>
+        ${old ? '' : `<label>What is it?</label><div class="chips">${TYPES.map(([n], i) => `<button type="button" data-ty="${i}" aria-pressed="${f.type === i}">${n}</button>`).join('')}</div>`}
+        <label for="pn">${old ? 'Name' : 'What do you call it?'}</label><input class="f" id="pn" maxlength="40" value="${esc(f.name)}" placeholder="James's nightstand" autocomplete="off">
+        <label>What does it have?</label><div class="chips">${HOLDS.map(([k, n]) => `<button type="button" data-k="${k}" aria-pressed="${f.kind === k || (k === 'bin' && ['box', 'basket'].includes(f.kind))}">${n}</button>`).join('')}</div>
+        ${f.kind ? `<label>How many ${KINDS[f.kind][1]}?</label>${stepper('count', f.count)}` : ''}
+        ${f.kind && f.count > 1 ? `<label>Where is number 1?</label><div class="chips">${[['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right']].map(([k, n]) => `<button type="button" data-f="${k}" aria-pressed="${f.first === k}">${n}</button>`).join('')}</div>${picture(f)}` : ''}
+        ${old ? '' : `<label>How many just like this, side by side?</label>${stepper('many', many1)}${many1 > 1 ? `<p class="hint" style="margin-top:6px">${esc(copies(f.name || 'Bookshelf', many1).join(', '))}</p>` : ''}`}
+        <div class="row"><button type="button" class="alt" data-x>Cancel</button><button class="go">${old ? 'Save' : 'Add'}</button></div>${old ? '<button type="button" class="link warn" data-rm style="margin-top:8px">Take it off the list</button>' : ''}</form>`);
+      d.scrollTop = keep; $('pn').oninput = () => { f.name = $('pn').value; typed = true; };
+      d.onclose = () => end(null);
+      d.onclick = (e) => {
+        const b = e.target.closest('button'); if (!b || b.classList.contains('go')) return; const s = b.dataset;
+        if ('x' in s) { end(null); return; } if ('rm' in s) { end('gone'); return; }
+        if (s.ty) { const [n, k, c] = TYPES[s.ty]; f.type = +s.ty; if (!typed || !f.name) { f.name = n; typed = false; } f.kind = k; f.count = c; f.first = k === 'bin' ? 'left' : 'top'; } else if (s.k != null) { f.kind = s.k; if (s.k && !f.count) f.count = 3; if (s.k === 'bin' && f.first === 'top' && !old) f.first = 'left'; } else if (s.f) f.first = s.f;
+        else if (s.inc === 'count') f.count = Math.min(30, f.count + 1); else if (s.dec === 'count') f.count = Math.max(1, f.count - 1); else if (s.inc) many1 = Math.min(12, many1 + 1); else if (s.dec) many1 = Math.max(1, many1 - 1); draw();
+      };
+      d.querySelector('form').onsubmit = (e) => { e.preventDefault(); const n = $('pn').value.replace(/,/g, ' ').replace(/\s+/g, ' ').trim(); if (!n) { $('pn').focus(); toast('What do you call it?'); return; } const g = { kind: f.kind, count: f.kind ? f.count : 0, first: f.first }; end(old ? [{ name: n, ...g }] : copies(n, many1).map((x) => ({ name: x.slice(0, 40), ...g }))); };
+    };
+    let over = false; end = (v) => { if (over) return; over = true; dlg2.onclose = null; dlg2.onclick = null; if (dlg2.open) dlg2.close(); done(v); }; draw();
+  });
+}
+const savePieces = (room, list) => act(async () => { for (const p of list) { if (roomNamed(room)?.furn.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) continue; await rpc('house', { p_do: 'piece', p_room: room, p_arg: p }); } }, list.length > 1 ? `Added ${list.length}` : 'Added');
+async function changePiece(room, name) {
+  const old = roomNamed(room)?.furn.find((x) => x.name === name), got = old && await pieceForm(room, old); if (!got) return;
+  if (got === 'gone') { if (await ask(`Take “${name}” off the list?`, 'Anything saved in it stays saved and still turns up in a search.', 'Take it off')) if (await act(() => rpc('house', { p_do: 'unpiece', p_room: room, p_arg: { old: name } }), 'Done')) render(); return; }
+  const p = got[0], was = parts(old), now = parts(p), at = (f, i, n) => (['bottom', 'right'].includes(f) ? n - 1 - i : i); // the same real shelf keeps its things, whatever its number is now
+  const pairs = was.map((x, i) => [low(x), now.length ? low(now[at(p.first, at(old.first, i, was.length), now.length)] || x) : low(x)]);
+  if (await act(() => rpc('house', { p_do: 'piece', p_room: room, p_arg: { ...p, old: name, parts: pairs } }), 'Saved')) render();
+}
+// Say or type the furniture: "three bookshelves with five shelves each, James's nightstand with one drawer"
+function sayPieces(room) {
+  let list = [], live = '', typing = !Heard, note = ''; const names = () => roomList().map((x) => x.name), d = dlg('<div id="tk"></div>'); d.className = 'talk';
+  const add = (t) => { let last = list[list.length - 1]?.room || room; for (const p of readHouse(t, names(), last)) if (!list.some((x) => x.name.toLowerCase() === p.name.toLowerCase() && x.room === p.room)) list.push({ ...p, room: p.room || room }); };
+  const cards = (l) => l.map((p, i) => `<div class="tight"><button class="t" data-ed="${i}">${esc(p.name)}<span>${esc([p.room, p.kind && p.count ? many(p.count, '§').replace(/§s?/, KINDS[p.kind][p.count === 1 ? 0 : 1]) : ''].filter(Boolean).join(' · '))}</span></button><button class="link warn" data-rmp="${i}" aria-label="Remove ${esc(p.name)}">✕</button></div>`).join('');
+  const draw = () => {
+    const on = !!ear, shown = on && live ? [...list, ...readHouse(live, names(), list[list.length - 1]?.room || room)] : list;
+    if (on && $('heard')) { $('heard').textContent = live ? '“' + live.slice(-90) + '”' : 'Listening…'; $('list').innerHTML = cards(shown); return; }
+    $('tk').innerHTML = `<h2>${on ? 'Listening' : list.length ? many(list.length, 'piece') : 'What holds your things?'}</h2>${on ? '<p class="heard" id="heard">Listening…</p>' : list.length ? '<p class="hint" style="margin-top:4px">Tap one to fix it.</p>' : `<div class="eg"><p>In ${esc(the(room))}: “<b>Three bookshelves with five shelves each. James's nightstand with two drawers. Eight storage bins.</b>”</p></div>`}${note ? `<p class="note">${note}</p>` : ''}
+      <div id="list">${cards(shown)}</div>${typing && !on ? `<label for="ty">${Heard ? 'Type it' : 'Tap here, then the microphone on your keyboard'}</label><textarea class="f" id="ty" rows="3" placeholder="A dresser with six drawers, a shoe rack with three shelves"></textarea><div class="row"><button class="${list.length ? 'alt' : 'go'}" data-a="read">Add to the list</button></div>` : ''}
+      <div class="foot">${on ? '<button class="go stop" data-a="stop"><i></i> Stop</button>' : `${Heard ? `<button class="${list.length ? 'alt' : 'go'}" data-a="talk">${ICON.mic} ${list.length ? 'Say more' : 'Start talking'}</button>` : ''}${list.length ? '<button class="go" data-a="save">Save</button>' : ''}`}</div>${on ? '' : `<div class="row small">${Heard && !typing ? '<button class="link" data-a="type">Type it instead</button>' : ''}<button class="link" data-a="x">Close</button></div>`}`;
+  };
+  d.onclose = () => { hush(false); d.className = ''; d.onclick = null; };
+  d.onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return; const s = b.dataset; if (ear && s.a !== 'stop') return;
+    if (s.rmp) { list.splice(+s.rmp, 1); draw(); } else if (s.ed) { const p = list[+s.ed], g = await pieceForm(p.room, p); if (g === 'gone') list.splice(+s.ed, 1); else if (g) list[+s.ed] = { ...g[0], room: p.room }; draw(); }
+    else if (s.a === 'talk') { note = ''; listen((t) => { live = t; if (d.open) draw(); }, (why) => { live = ''; if (why && why !== 'quiet') { typing = true; note = 'Listening doesn\'t work here. Tap the box and use the microphone on your keyboard.'; } if (d.open) draw(); }, add); draw(); }
+    else if (s.a === 'stop') { b.disabled = true; await hush(); } else if (s.a === 'type') { typing = true; draw(); $('ty').focus(); } else if (s.a === 'read') { const v = $('ty').value; if (!v.trim()) return; const n = list.length; add(v); draw(); if (list.length === n) toast('I didn\'t catch any furniture there. Try “a dresser with six drawers”.'); } else if (s.a === 'x') shut();
+    else if (s.a === 'save') { b.disabled = true; const ok = await act(async () => { while (list.length) { const { room: rm, ...p } = list[0]; if (!roomNamed(rm)?.furn.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) await rpc('house', { p_do: 'piece', p_room: rm, p_arg: p }); list.shift(); } }, 'Saved'); if (ok) { shut(); render(); } else draw(); }
+  };
+  draw();
+}
+
+// ---- where is it? ---- the same picker everywhere: the room, then the furniture, then the shelf. Only the room is needed.
+function whereBox(el, room = '', spot = '') {
+  let extra = false, s = splitSpot(roomNamed(room)?.furn, spot), piece = s.piece, part = s.part, other = s.other, own = !!other; if (room && !roomNamed(room)) extra = true;
+  const draw = () => {
+    const rs = roomList().sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true })), rm = roomNamed(room), f = rm?.furn.find((x) => x.name === piece), ns = f ? parts(f) : [];
+    el.innerHTML = `<label>Which room?</label><div class="chips">${rs.map((x) => `<button type="button" data-wr="${esc(x.name)}" aria-pressed="${!extra && x.name === rm?.name}">${esc(x.name)}</button>`).join('')}<button type="button" data-wx aria-pressed="${extra}">+ New room</button></div>${extra ? `<input class="f" data-wn maxlength="40" value="${esc(rm ? '' : room)}" placeholder="What's it called?" aria-label="New room" autocomplete="off" style="margin-top:8px">` : ''}
+      ${rm || extra ? `<label>What's it in or on? <i>(optional)</i></label><div class="chips">${(rm?.furn || []).map((x) => `<button type="button" data-wp="${esc(x.name)}" aria-pressed="${x.name === piece}">${esc(x.name)}</button>`).join('')}${rm ? '<button type="button" data-wa>+ Add furniture or bins</button>' : ''}<button type="button" data-wo aria-pressed="${own}">Somewhere else</button></div>` : ''}
+      ${ns.length && !own ? `<label>Which ${esc(KINDS[f.kind][0])}? <i>(optional)</i></label><div class="chips">${ns.map((x, i) => `<button type="button" data-ws="${esc(x)}" aria-pressed="${x === part}">${esc(x)}${partHint(f, i) ? ` (${partHint(f, i)})` : ''}</button>`).join('')}</div>` : ''}
+      ${own ? `<input class="f" data-wt maxlength="60" value="${esc(other)}" placeholder="Floor, top of the closet, blue bin" aria-label="Where exactly" autocomplete="off" style="margin-top:8px">` : ''}`;
+    const n = el.querySelector('[data-wn]'), t = el.querySelector('[data-wt]'); if (n) n.oninput = () => { room = n.value; }; if (t) t.oninput = () => { other = t.value; };
+  };
+  el.onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return; const c = b.dataset; if (![...'rxpaos'].some((k) => 'w' + k in c)) return; e.stopPropagation();
+    if (c.wr) { if (room !== c.wr) { piece = part = other = ''; own = false; } room = c.wr; extra = false; } else if ('wx' in c) { extra = true; room = piece = part = other = ''; own = false; }
+    else if (c.wp) { if (piece === c.wp && !own) piece = ''; else piece = c.wp; part = other = ''; own = false; } else if (c.ws) part = part === c.ws ? '' : c.ws; else if ('wo' in c) { own = !own; part = other = ''; }
+    else if ('wa' in c) { const g = await pieceForm(room); if (!g || !(await savePieces(room, g))) return; piece = g[0].name; part = other = ''; own = false; }
+    draw(); if ('wx' in c) el.querySelector('[data-wn]')?.focus(); else if ('wo' in c && own) el.querySelector('[data-wt]')?.focus();
+  };
+  draw();
+  return { get: () => ({ room: room.trim(), spot: own && other.trim() ? spotOf(piece, cap(other.trim())) : spotOf(piece, part) }) };
+}
+const needRoom = (v) => { if (v.room) return false; toast('Which room is it in?'); return true; };
+// The saved place there, made now if it's new. Only inside act().
+async function placeAt(room, spot, made = []) { const p = [...D.places, ...made].find((x) => x.room.toLowerCase() === room.toLowerCase() && x.spot.toLowerCase() === spot.toLowerCase()); return p ? p.id : rpc('place', { p_id: null, p_room: room, p_spot: spot, p_photo: null, p_thumb: null }); }
 
 // ---- labels to print ---- 2 × 4 inches, ten to a page. The code opens this place; only somebody already in the family sees what's there.
 let picked = null, pickedFor = null;
@@ -213,19 +347,19 @@ function labelsPage(id) {
 
 // ---- a whole bin moved ----
 async function moveAll(p) {
-  const h = holder(p.spot), rooms = [...new Set([...D.places.map((x) => x.room), ...ROOMS])].slice(0, 9), what = h.name || p.spot || p.room, n = inside(p.id).length;
-  const d = dlg(`<form><h2>Where is “${esc(what)}” now?</h2><p class="hint" style="margin-top:4px">${n ? `${n === 1 ? 'The 1 thing' : `All ${n} things`} in it will move too.` : 'Nothing is in it yet.'}</p><label for="rm" style="margin-top:12px">Room</label><input class="f" id="rm" maxlength="40" value="${esc(p.room)}" autocomplete="off"><div class="chips" style="margin-top:8px">${rooms.map((r) => `<button type="button" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
-    <label for="sp">${h.name ? 'Which shelf is it on?' : 'Shelf, drawer or bin'} <i>(optional)</i></label><input class="f" id="sp" maxlength="40" value="${esc(h.name ? h.rest : p.spot)}" placeholder="Left top shelf" autocomplete="off"><div class="chips" style="margin-top:8px">${SPOTS.map((r) => `<button type="button" data-s="${r}">${r}</button>`).join('')}</div>
+  const h = holder(p.spot), bin = h.name && !splitSpot(roomNamed(p.room)?.furn, p.spot).piece, what = bin ? h.name : p.spot || p.room, n = inside(p.id).length;
+  const d = dlg(`<form><h2>Where is “${esc(what)}” now?</h2><p class="hint" style="margin-top:4px">${n ? `${n === 1 ? 'The 1 thing' : `All ${n} things`} in it will move too.` : 'Nothing is in it yet.'}</p><div id="wb"></div>
     <div class="row"><button type="button" class="alt" data-x>Cancel</button><button class="go">Move it</button></div>${n && D.places.length > 1 ? '<button type="button" class="link" data-in style="margin-top:8px">Put the things in another saved place instead</button>' : ''}</form>`);
+  const wb = whereBox($('wb'), p.room, bin ? h.rest : p.spot);
   d.onclose = null;
   const into = async (to) => { let spare; if (await act(async () => { spare = await rpc('join_places', { p_from: p.id, p_to: to.id }); }, `Moved to ${label(to)}`)) { if (spare) dropPhotos([spare]); shut(); goTo('place-' + to.id); } };
   d.onclick = async (e) => {
-    const b = e.target.closest('button'); if (!b) return; const s = b.dataset; if (s.r) $('rm').value = s.r; else if (s.s) $('sp').value = s.s; else if ('x' in s) shut();
+    const b = e.target.closest('button'); if (!b) return; const s = b.dataset; if ('x' in s) shut();
     else if ('in' in s) d.innerHTML = `<h2>Put everything where?</h2><p class="hint" style="margin-top:4px">“${esc(label(p))}” will be taken off your list.</p><div class="pick" style="max-height:55vh">${D.places.filter((x) => x.id !== p.id).map((x) => `<button data-into="${x.id}">${pic(x)}<span>${esc(label(x))}</span></button>`).join('')}</div><div class="row"><button class="alt" data-x>Cancel</button></div>`;
     else if (s.into) into(place(s.into));
   };
   d.querySelector('form').onsubmit = async (e) => {
-    e.preventDefault(); const r = $('rm').value.trim(), at = $('sp').value.trim(), s = [h.name, h.name ? low(at) : at].filter(Boolean).join(', ').slice(0, 60); if (!r) { toast('Which room is it in?'); $('rm').focus(); return; }
+    e.preventDefault(); const v = wb.get(); if (needRoom(v)) return; const r = v.room, s = (bin ? spotOf(h.name, v.spot) : v.spot).slice(0, 90);
     const same = D.places.find((x) => x.id !== p.id && x.room.toLowerCase() === r.toLowerCase() && x.spot.toLowerCase() === s.toLowerCase());
     if (same) { if (await ask('You already have that place', `“${label(same)}” is saved already. Put everything together there?`, 'Put together', false)) into(same); return; }
     if (await act(() => rpc('place', { p_id: p.id, p_room: r, p_spot: s, p_photo: null, p_thumb: null }), 'Moved')) { shut(); render(); if (p.photo) toast('Moved. If the photo shows the old spot, take a new one.'); }
@@ -250,24 +384,22 @@ const shut = () => { if ($('dlg').open) $('dlg').close(); };
 function ask(title, text, yes, bad = true) { return new Promise((ok) => { const d = dlg(`<h2>${esc(title)}</h2><p style="margin-top:8px">${esc(text)}</p><div class="row"><button class="alt" data-x="0">Cancel</button><button class="${bad ? 'alt warn' : 'go'}" data-x="1">${esc(yes)}</button></div>`); d.onclick = (e) => { const x = e.target.dataset?.x; if (x == null) return; d.onclick = null; d.onclose = null; d.close(); ok(x === '1'); }; d.onclose = () => ok(false); }); }
 function askText(title, value, max, go) { return new Promise((ok) => { const d = dlg(`<form><h2>${esc(title)}</h2><input class="f" id="ans" maxlength="${max}" value="${esc(value)}" aria-label="${esc(title)}" style="margin-top:12px"><div class="row"><button type="button" class="alt" data-x>Cancel</button><button class="go">${esc(go)}</button></div></form>`); d.querySelector('form').onsubmit = (e) => { e.preventDefault(); const v = $('ans').value.trim(); if (!v) return; d.onclose = null; d.close(); ok(v); }; d.querySelector('[data-x]').onclick = () => d.close(); d.onclose = () => ok(null); }); }
 
-const ROOMS = ['Garage', 'Basement', 'Attic', 'Hall closet', 'Bedroom', 'Kitchen', 'Storage room'], SPOTS = ['Top shelf', 'Middle shelf', 'Bottom shelf', 'Top drawer', 'Cabinet', 'Floor'];
 // New or changed place. Resolves to its id.
 function placeForm(p) {
   return new Promise((done) => {
-    let ph = null, gone = false; const rooms = [...new Set([...D.places.map((x) => x.room), ...ROOMS])].slice(0, 9);
-    const d = dlg(`<form><h2>${p ? 'Change this place' : 'A new place'}</h2><label for="rm">Room</label><input class="f" id="rm" maxlength="40" value="${esc(p?.room || '')}" placeholder="Garage" autocomplete="off"><div class="chips" style="margin-top:8px">${rooms.map((r) => `<button type="button" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
-      <label for="sp">Shelf, bin or drawer <i>(optional)</i></label><input class="f" id="sp" maxlength="60" value="${esc(p?.spot || '')}" placeholder="Left top shelf" autocomplete="off"><div class="chips" style="margin-top:8px">${SPOTS.map((r) => `<button type="button" data-s="${r}">${r}</button>`).join('')}</div>
+    let ph = null, gone = false;
+    const d = dlg(`<form><h2>${p ? 'Change this place' : 'A new place'}</h2><div id="wb"></div>
       <label>Photo <i>(optional, not needed if the words are clear)</i></label><div id="pv"></div><div class="row"><button type="button" class="alt" data-ph="cam">Take a photo</button><button type="button" class="alt" data-ph="lib">Choose a photo</button></div>
       <div class="row"><button type="button" class="alt" data-x>Cancel</button><button class="go">Save</button></div></form>`);
     const view = () => { const s = ph?.thumb || (!gone && p?.thumb); $('pv').innerHTML = s ? `<div style="display:flex;gap:10px;align-items:center"><img class="pic" style="width:120px;height:90px" src="${esc(s)}" alt="The photo"><button type="button" class="link warn" data-nop>Remove photo</button></div>` : ''; };
-    view(); let finished = false; const end = (v) => { if (finished) return; finished = true; d.onclick = null; d.onclose = null; if (d.open) d.close(); done(v); };
+    const wb = whereBox($('wb'), p?.room || room, p?.spot || ''); view(); let finished = false; const end = (v) => { if (finished) return; finished = true; d.onclick = null; d.onclose = null; if (d.open) d.close(); done(v); };
     d.onclose = () => end(null);
     d.onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.r) $('rm').value = b.dataset.r; else if (b.dataset.s) $('sp').value = b.dataset.s; else if ('x' in b.dataset) end(null); else if ('nop' in b.dataset) { ph = null; gone = true; view(); } else if (b.dataset.ph) { const f = await choose(b.dataset.ph); if (f) { try { ph = await shrink(f); gone = false; view(); } catch (x) { toast('That photo couldn\'t be opened. Try another one.'); } } }
+      if ('x' in b.dataset) end(null); else if ('nop' in b.dataset) { ph = null; gone = true; view(); } else if (b.dataset.ph) { const f = await choose(b.dataset.ph); if (f) { try { ph = await shrink(f); gone = false; view(); } catch (x) { toast('That photo couldn\'t be opened. Try another one.'); } } }
     };
     d.querySelector('form').onsubmit = async (e) => {
-      e.preventDefault(); const r = $('rm').value.trim(), s = $('sp').value.trim(); if (!r) { $('rm').focus(); toast('Which room is it in?'); return; }
+      e.preventDefault(); const v = wb.get(), r = v.room, s = v.spot; if (needRoom(v)) return;
       const go = d.querySelector('.go'); go.disabled = true; go.textContent = 'Saving…'; let id = null, up = null;
       const ok = await act(async () => {
         try { if (ph) up = await sendPhoto(ph); id = await rpc('place', { p_id: p?.id || null, p_room: r, p_spot: s, p_photo: up || (gone ? '' : null), p_thumb: up ? ph.thumb : null }); } catch (x) { if (up) dropPhotos([up]); if (x.say) { toast(x.say); } throw x; }
@@ -278,22 +410,18 @@ function placeForm(p) {
   });
 }
 // Put things away: what, then where.
-async function addForm(name = '', pre = null, note = '') {
-  if (!D.places.length) { const id = await placeForm(null); if (!id) return; pre = id; }
-  let sel = pre || get('foundIt.last'); if (!place(sel)) sel = D.places.length === 1 ? D.places[0].id : null;
-  const d = dlg(`<form><h2>Put something away</h2><label for="nm">What is it? <i>(one on each line)</i></label><textarea class="f" id="nm" rows="2" placeholder="Ice skates">${esc(name)}</textarea><label for="nt">Note <i>(optional)</i></label><input class="f" id="nt" maxlength="200" placeholder="Size 6, black bag" value="${esc(note)}" autocomplete="off">
-    <label>Where?</label><button type="button" class="alt" data-np style="width:100%">+ A new place</button><div class="pick"></div><div class="row"><button type="button" class="alt" data-x>Cancel</button><button class="go">Save</button></div></form>`);
-  const list = () => { const ps = [...D.places].sort((a, b) => (b.id === sel) - (a.id === sel)); d.querySelector('.pick').innerHTML = ps.map((p) => `<button type="button" data-p="${p.id}" aria-pressed="${p.id === sel}">${pic(p)}<span>${esc(label(p))}</span></button>`).join(''); };
-  list(); d.onclose = null; if (!name) $('nm').focus();
-  d.onclick = async (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    if ('x' in b.dataset) shut(); else if (b.dataset.p) { sel = b.dataset.p; d.querySelectorAll('[data-p]').forEach((x) => x.setAttribute('aria-pressed', x === b)); } else if ('np' in b.dataset) { const keepN = $('nm').value, keepT = $('nt').value; d.onclick = null; const id = await placeForm(null); addForm(keepN, id || sel, keepT); }
-  };
+async function addForm(name = '', at = null) {
+  const lastP = place(get('foundIt.last')), init = at || (lastP ? { room: lastP.room, spot: lastP.spot } : { room: '', spot: '' });
+  const d = dlg(`<form><h2>Put something away</h2><label for="nm">What is it? <i>(one on each line)</i></label><textarea class="f" id="nm" rows="2" placeholder="Ice skates">${esc(name)}</textarea><div id="wb"></div><label for="nt">Note <i>(optional)</i></label><input class="f" id="nt" maxlength="200" placeholder="Size 6, black bag" autocomplete="off">
+    <div class="row"><button type="button" class="alt" data-x>Cancel</button><button class="go">Save</button></div></form>`);
+  const wb = whereBox($('wb'), init.room, init.spot); d.onclose = null; if (!name) $('nm').focus();
+  d.onclick = (e) => { if (e.target.closest('[data-x]')) shut(); };
   d.querySelector('form').onsubmit = async (e) => {
-    e.preventDefault(); const names = $('nm').value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 60); if (!names.length) { $('nm').focus(); toast('What are you putting away?'); return; } if (!sel) { toast('Pick a place, or add a new one.'); return; }
-    if (await act(() => rpc('add', { p_place: sel, p_names: names, p_note: $('nt').value }), names.length > 1 ? `Saved ${names.length} things` : 'Saved')) { put('foundIt.last', sel); shut(); q = ''; render(); }
+    e.preventDefault(); const names = $('nm').value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 60), v = wb.get(); if (!names.length) { $('nm').focus(); toast('What are you putting away?'); return; } if (needRoom(v)) return; let id;
+    if (await act(async () => { id = await placeAt(v.room, v.spot); await rpc('add', { p_place: id, p_names: names, p_note: $('nt').value }); }, names.length > 1 ? `Saved ${names.length} things` : 'Saved')) { put('foundIt.last', id); shut(); q = ''; render(); }
   };
 }
+
 // ---- say a list ---- the phone turns speech into words, list.js turns the words into rooms, shelves and things, and nothing is saved until it has been looked over
 const Heard = window.SpeechRecognition || window.webkitSpeechRecognition;
 let T = null; // what is being logged now: { secs: [{ room, furn, spot, things }], at, pre }
@@ -305,13 +433,13 @@ function merged(live) { // the list so far, plus what is being said right now
   for (const s of live) { const had = secs.find((x) => sameSec(x, s)); if (!had) secs.push({ ...s, things: [...s.things] }); else for (const t of s.things) if (!had.things.some((x) => x.toLowerCase() === t.toLowerCase())) had.things.push(t); }
   return secs;
 }
-const read = (text) => readList(text, mineNow(), T.at);
+const read = (text) => readList(text, mineNow(), T.at, roomList());
 const stash = () => { try { sessionStorage.setItem('foundIt.said', JSON.stringify(T)); } catch (e) { /* */ } }; // so a call or a reload doesn't lose the list
 function take(text) { if (!T || !text.trim()) return; const r = read(text); T.secs = merged(r.secs); T.at = r.at; stash(); }
 const dropDraft = () => { T = null; try { sessionStorage.removeItem('foundIt.said'); } catch (e) { /* */ } };
 // Listening. Phones stop by themselves after a pause, so it starts again until the person taps Stop.
 let ear = null;
-function listen(show, over) {
+function listen(show, over, sink = take) {
   const me = ear = { on: true, text: '', done: null }; let quiet = 0, quick = 0;
   const finish = (why) => { if (ear !== me) return; ear = null; clearTimeout(me.t); over(why); me.done?.(); };
   const go = () => {
@@ -319,7 +447,7 @@ function listen(show, over) {
     r.onresult = (e) => { parts = Array.from(e.results, (x) => x[0]?.transcript || ''); me.text = joinHeard(parts); if (ear === me) show(me.text); };
     r.onerror = (e) => { why = e.error; };
     r.onend = () => {
-      if (ear !== me) return; const got = me.text; me.text = ''; take(got); show('');
+      if (ear !== me) return; const got = me.text; me.text = ''; sink(got); show('');
       if (!me.on) return finish('');
       if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported'].includes(why)) return finish(why);
       quiet = got ? 0 : quiet + 1; quick = !got && Date.now() - began < 1200 ? quick + 1 : 0;
@@ -337,12 +465,13 @@ function talk(pre = null, inRoom = '') {
   if (offline) { toast('No connection right now. Try again when you\'re back online.'); return; }
   if (T && !count(T.secs)) T = null;
   if (!T) { let old = null; try { old = JSON.parse(sessionStorage.getItem('foundIt.said')); } catch (e) { /* */ } T = old && count(old.secs) ? old : { secs: [], at: {}, pre }; }
-  T.pre = pre; const p = place(pre); if (p) T.at = { room: p.room, furn: '', spot: p.spot }; else if (inRoom) T.at = { room: inRoom, furn: '', spot: '' };
+  T.pre = pre; const p = place(pre); if (p) { const s = splitSpot(roomNamed(p.room)?.furn, p.spot); T.at = { room: p.room, furn: s.piece, spot: s.piece ? low(s.part || s.other) : p.spot }; } else if (inRoom) T.at = { room: inRoom, furn: '', spot: '' };
   let typing = !Heard, note = '';
   const d = dlg('<div id="tk"></div>'); d.className = 'talk';
   const where = (s) => [s.room || 'Which room?', spotName(s)].filter(Boolean).join(' › ');
+  const unsure = (s) => { const rm = roomNamed(s.room); if (!s.room) return ''; if (!rm) return 'new room'; const k = kindOf((s.spot || '').replace(/\s*\d+$/, '').split(' ').pop()); return !s.furn && k && rm.furn.filter((f) => f.kind === k).length > 1 ? 'on which one?' : ''; };
   const old = (t) => { const i = D.items.find((x) => x.name.toLowerCase() === t.toLowerCase()); return i ? label(place(i.place)) : ''; };
-  const secHTML = (secs, live) => secs.map((s, i) => `<section class="sec"><button class="tag ${s.room ? '' : 'ask'}" data-sec="${i}" ${live ? 'tabindex="-1"' : ''}>${esc(where(s))}</button><div class="things">${s.things.map((t, j) => `<button data-th="${i},${j}">${esc(t)}${old(t) ? `<small>also in ${esc(old(t))}</small>` : ''}</button>`).join('') || '<span class="hint">Nothing here yet</span>'}</div></section>`).join('');
+  const secHTML = (secs, live) => secs.map((s, i) => `<section class="sec"><button class="tag ${s.room ? '' : 'ask'}" data-sec="${i}" ${live ? 'tabindex="-1"' : ''}>${esc(where(s))}${unsure(s) ? `<i>${unsure(s)}</i>` : ''}</button><div class="things">${s.things.map((t, j) => `<button data-th="${i},${j}">${esc(t)}${old(t) ? `<small>also in ${esc(old(t))}</small>` : ''}</button>`).join('') || '<span class="hint">Nothing here yet</span>'}</div></section>`).join('');
   const draw = (live = '') => {
     const secs = live ? merged(read(live).secs) : T.secs, n = count(secs), on = !!ear, box = $('list'), keepAt = d.scrollTop;
     if (on && $('heard')) { box.innerHTML = secHTML(secs, true); $('heard').textContent = live ? '“' + live.slice(-90) + '”' : 'Listening…'; box.lastElementChild?.scrollIntoView({ block: 'nearest' }); return; }
@@ -375,23 +504,22 @@ function talk(pre = null, inRoom = '') {
     f.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const c = b.dataset; const up = (x) => x[0].toUpperCase() + x.slice(1); if (c.cut) { s.things.splice(j, 1, w.slice(0, c.cut).join(' '), up(w.slice(c.cut).join(' '))); back(); } else if ('join' in c) { s.things.splice(j - 1, 2, s.things[j - 1] + ' ' + t.toLowerCase()); back(); } else if ('rm' in c) { s.things.splice(j, 1); back(); } };
   };
   const fixPlace = (i) => {
-    const s = T.secs[i], rooms = [...new Set([...T.secs.map((x) => x.room).filter(Boolean), ...D.places.map((x) => x.room), ...ROOMS])].slice(0, 9), blank = T.secs.filter((x) => !x.room).length;
-    $('tk').innerHTML = `<form><h2>Where is this?</h2><p class="hint" style="margin-top:4px">${esc(s.things.slice(0, 4).join(', '))}${s.things.length > 4 ? '…' : ''}</p><label for="rm">Room</label><input class="f" id="rm" maxlength="40" value="${esc(s.room)}" placeholder="Storage room" autocomplete="off"><div class="chips" style="margin-top:8px">${rooms.map((r) => `<button type="button" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>${blank > 1 && !s.room ? `<p class="hint" style="margin-top:8px">This room is used for all ${blank} places that don't have one.</p>` : ''}
-      <label for="sp">Shelf, drawer or bin <i>(optional)</i></label><input class="f" id="sp" maxlength="60" value="${esc(spotName(s))}" placeholder="Left top shelf" autocomplete="off"><div class="chips" style="margin-top:8px">${SPOTS.map((r) => `<button type="button" data-s="${r}">${r}</button>`).join('')}</div>
+    const s = T.secs[i], blank = T.secs.filter((x) => !x.room).length;
+    $('tk').innerHTML = `<form><h2>Where is this?</h2><p class="hint" style="margin-top:4px">${esc(s.things.slice(0, 4).join(', '))}${s.things.length > 4 ? '…' : ''}</p><div id="wb"></div>${blank > 1 && !s.room ? `<p class="hint" style="margin-top:8px">This room is used for all ${blank} places that don't have one.</p>` : ''}
       <div class="row"><button type="button" class="alt" data-b>Back</button><button class="go">Done</button></div></form>`; d.scrollTop = 0;
-    const f = $('tk').querySelector('form');
-    f.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.r) $('rm').value = b.dataset.r; else if (b.dataset.s) $('sp').value = b.dataset.s; else if ('b' in b.dataset) draw(); };
-    f.onsubmit = (e) => { e.preventDefault(); const r = $('rm').value.trim(); if (!r) { toast('Which room is it in?'); $('rm').focus(); return; } const was = !s.room, here = sameSec(s, { room: T.at.room || '', furn: T.at.furn || '', spot: T.at.spot || '' }); s.room = r; s.furn = ''; s.spot = $('sp').value.trim(); if (was) for (const x of T.secs) x.room ||= r; if (here) T.at = { room: r, furn: '', spot: s.spot }; else if (!T.at.room) T.at.room = r; const all = T.secs; T.secs = []; T.secs = all.reduce((o, x) => { T.secs = o; return merged([x]); }, []); stash(); draw(); };
+    const f = $('tk').querySelector('form'), wb = whereBox($('wb'), roomNamed(s.room)?.name || s.room, spotName(s));
+    f.onclick = (e) => { if (e.target.closest('[data-b]')) draw(); };
+    f.onsubmit = (e) => { e.preventDefault(); const v = wb.get(); if (needRoom(v)) return; const was = !s.room, here = sameSec(s, { room: T.at.room || '', furn: T.at.furn || '', spot: T.at.spot || '' }), t = splitSpot(roomNamed(v.room)?.furn, v.spot); s.room = v.room; s.furn = t.piece; s.spot = t.piece ? low(t.part || t.other) : v.spot; if (was) for (const x of T.secs) x.room ||= v.room; if (here) T.at = { room: s.room, furn: s.furn, spot: s.spot }; else if (!T.at.room) T.at.room = v.room; const all = T.secs; T.secs = []; T.secs = all.reduce((o, x) => { T.secs = o; return merged([x]); }, []); stash(); draw(); };
   };
   const save = async (b) => {
     T.secs = T.secs.filter((s) => s.things.length); const none = T.secs.findIndex((s) => !s.room); if (none >= 0) { fixPlace(none); toast('Which room is this in?'); return; }
     b.disabled = true; b.textContent = 'Saving…'; const total = count(T.secs), spots = T.secs.length, oneRoom = new Set(T.secs.map((s) => s.room.toLowerCase())).size === 1; let last = null, some = false;
     const ok = await act(async () => {
-      const made = [];
+      const made = [], newFurn = new Set(); // furniture that was only mentioned is added to the room, to be filled in later
       while (T.secs.length) { // one place at a time, and each is crossed off once saved, so trying again never saves it twice
         const s = T.secs[0], sp = spotName(s); let id = matchPlace([...D.places, ...made], s.room, sp)?.id;
         if (!id) { id = await rpc('place', { p_id: null, p_room: s.room, p_spot: sp, p_photo: null, p_thumb: null }); made.push({ id, room: s.room, spot: sp }); }
-        await rpc('add', { p_place: id, p_names: s.things, p_note: '' }); last = id; some = true; T.secs.shift();
+        await rpc('add', { p_place: id, p_names: s.things, p_note: '' }); if (s.furn && !roomNamed(s.room)?.furn.some((f) => f.name.toLowerCase() === s.furn.toLowerCase()) && !newFurn.has(s.room + s.furn)) { newFurn.add(s.room + s.furn); await rpc('house', { p_do: 'piece', p_room: s.room, p_arg: { name: cap(s.furn), kind: '', count: 0, first: 'top' } }); } last = id; some = true; T.secs.shift();
       }
     });
     if (!ok) { if (some) { await load().catch(() => {}); render(); } stash(); draw(); return; }
@@ -419,9 +547,10 @@ function itemForm(i) {
     else if (a === 'back') { if (await act(() => rpc('lend', { p_id: i.id, p_to: '' }), `Good. It goes ${spoken(p)}.`)) { shut(); render(); } }
     else if (a === 'lend') { const who = await askText(`Who has “${i.name}”?`, '', 40, 'Save'); if (who && await act(() => rpc('lend', { p_id: i.id, p_to: who }), `Lent to ${who}`)) render(); }
     else if (a === 'edit') { d.innerHTML = `<form><h2>Edit</h2><label for="en">What is it?</label><input class="f" id="en" maxlength="80" value="${esc(i.name)}"><label for="et">Note</label><input class="f" id="et" maxlength="200" value="${esc(i.note)}"><div class="row"><button type="button" class="alt" data-a="x">Cancel</button><button class="go">Save</button></div></form>`; d.querySelector('form').onsubmit = async (x) => { x.preventDefault(); if (!$('en').value.trim()) return; if (await act(() => rpc('item', { p_id: i.id, p_place: i.place, p_name: $('en').value, p_note: $('et').value }), 'Saved')) { shut(); render(); } }; }
-    else if (a === 'move') { d.innerHTML = `<h2>Where is “${esc(i.name)}” now?</h2><div class="pick" style="max-height:55vh">${D.places.filter((x) => x.id !== i.place).map((x) => `<button data-to="${x.id}">${pic(x)}<span>${esc(label(x))}</span></button>`).join('')}</div><div class="row"><button class="alt" data-a="new">+ A new place</button><button class="alt" data-a="x">Cancel</button></div>`; }
-    let to = b.dataset.to; if (a === 'new') { d.onclick = null; to = await placeForm(null); }
-    if (to && await act(() => rpc('item', { p_id: i.id, p_place: to, p_name: i.name, p_note: i.note }), 'Moved')) { shut(); render(); }
+    else if (a === 'move') {
+      d.innerHTML = `<form><h2>Where is “${esc(i.name)}” now?</h2><div id="wb"></div><div class="row"><button type="button" class="alt" data-a="x">Cancel</button><button class="go">Move it</button></div></form>`; const wb = whereBox($('wb'), p.room, p.spot);
+      d.querySelector('form').onsubmit = async (x) => { x.preventDefault(); const v = wb.get(); if (needRoom(v)) return; if (await act(async () => { const to = await placeAt(v.room, v.spot); await rpc('item', { p_id: i.id, p_place: to, p_name: i.name, p_note: i.note }); }, 'Moved')) { shut(); render(); } };
+    }
   };
 }
 async function showPhoto(b) {
@@ -436,7 +565,9 @@ $('app').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return; const s = b.dataset;
   if (s.mode != null) { mode = s.mode; if (!mode && where()) history.replaceState(null, '', location.pathname); start(); } else if (s.go != null) { goTo(s.go); } else if (s.room != null) { room = s.room; $('res').innerHTML = results(); } else if (s.item) itemForm(D.items.find((i) => i.id === s.item)); else if (s.photo) showPhoto(b);
   else if (s.talk != null) talk(s.talk || null); else if (s.talkroom) talk(null, s.talkroom); else if (s.moveall) moveAll(place(s.moveall));
-  else if (s.mark) { if (await act(() => rpc('room_mark', { p_room: s.mark, p_state: s.to }), s.to === 'done' ? `${s.mark} is done!` : '')) render(); } else if (s.see) { room = s.see; q = ''; goTo(''); }
+  else if (s.mark) { if (s.to === 'gone' && roomNamed(s.mark)?.furn.length && !await ask(`Remove “${s.mark}”?`, 'The furniture you set up in it goes too.', 'Remove')) return; if (await act(() => rpc('room_mark', { p_room: s.mark, p_state: s.to }), s.to === 'done' ? `${s.mark} is done!` : '')) { if (s.to === 'gone' && where().startsWith('room-')) goTo('rooms'); else render(); } } else if (s.inc || s.dec || s.unextra || s.setup) setupTap(s); else if (s.at != null) { const rm = decodeURIComponent(where().slice(5)), p = D.places.find((x) => x.room.toLowerCase() === rm.toLowerCase() && x.spot.toLowerCase() === s.at.toLowerCase()); if (p && inside(p.id).length) goTo('place-' + p.id); else addForm('', { room: roomNamed(rm).name, spot: s.at }); }
+  else if ('newpiece' in s) { const rm = roomNamed(decodeURIComponent(where().slice(5))).name, g = await pieceForm(rm); if (g && await savePieces(rm, g)) render(); } else if ('saypieces' in s) sayPieces(roomNamed(decodeURIComponent(where().slice(5))).name); else if (s.piece) changePiece(roomNamed(decodeURIComponent(where().slice(5))).name, s.piece);
+  else if (s.renameroom) { const v = await askText('What should this room be called?', s.renameroom, 40, 'Save'); if (v && v !== s.renameroom && await act(() => rpc('house', { p_do: 'rename', p_room: s.renameroom, p_arg: { name: v } }), 'Renamed')) goTo(roomLink(v)); }
   else if (s.lab) { if (s.lab === 'all') picked = new Set(D.places.map((p) => p.id)); else if (s.lab === 'none') picked = new Set(); else if (!picked.delete(s.lab)) picked.add(s.lab); const y = scrollY; render(); scrollTo(0, y); } else if ('print' in s) print();
   else if (s.new != null) addForm(s.new); else if (s.edit) { await placeForm(place(s.edit)); render(); }
   else if (s.shoot) { const p = place(s.shoot), f = await choose(s.from); if (!f) return; let ph; try { ph = await shrink(f); } catch (x) { toast('That photo couldn\'t be opened. Try another one.'); return; } toast('Saving the photo…'); let why = ''; const ok = await act(async () => { try { const n = await sendPhoto(ph); try { await rpc('place', { p_id: p.id, p_room: p.room, p_spot: p.spot, p_photo: n, p_thumb: ph.thumb }); } catch (x) { dropPhotos([n]); throw x; } } catch (x) { why = x.say || ''; throw x; } }, 'Photo saved'); if (why) toast(why); if (ok) render(); }
@@ -451,7 +582,7 @@ $('app').addEventListener('click', async (e) => {
 function out() { set(null); mode = ''; q = ''; history.replaceState(null, '', location.pathname); render(); }
 $('app').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target;
-  if ('roomNew' in f.dataset) { const v = $('nr').value.trim(); if (v && await act(() => rpc('room_mark', { p_room: v, p_state: 'todo' }))) render(); return; }
+  if ('roomNew' in f.dataset) { const v = $('nr').value.trim(); if (v && !Z.extra.includes(v)) { Z.extra.push(v); setupPage(); $('nr').focus(); } return; }
   if (f.dataset.add) { const v = $('more').value.trim(); if (!v) return; if (await act(() => rpc('add', { p_place: f.dataset.add, p_names: [v] }), 'Saved')) { put('foundIt.last', f.dataset.add); render(); $('more').focus(); } return; }
   const me = $('me').value.trim(), join = f.dataset.form === 'join', x = (join ? $('code') : $('fam')).value.trim();
   if (!x) { toast(join ? 'Type the family code.' : 'Give your family a name.'); return; } if (!me) { toast('Type your first name.'); $('me').focus(); return; }

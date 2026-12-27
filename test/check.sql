@@ -31,6 +31,23 @@ do $$ declare a jsonb; p uuid := (select v from t where k='place')::uuid; q uuid
   assert jsonb_array_length(a) = 2 and a->0->>'name' = 'Attic' and (a->1->>'done')::boolean; perform public.found_it_room_mark('ATTIC', 'gone'); assert jsonb_array_length(public.found_it_all()->'family'->'rooms') = 1;
 end $$;
 select pg_temp.fails($q$ select public.found_it_room_mark('A', 'x') $q$, 'bad room');
+-- the house: rooms, furniture, new names everywhere
+do $$ declare a jsonb; q uuid; q2 uuid; begin
+  perform public.found_it_house('rooms', '', '["Bedroom 1", "Closet", " closet ", "", "Garage"]'); a := public.found_it_all()->'family'->'rooms'; assert jsonb_array_length(a) = 3, a::text; assert (a->2->>'done')::boolean, 'garage stays done';
+  perform public.found_it_house('piece', 'Closet', '{"name": "Bookshelf", "kind": "shelf", "count": 3, "first": "top"}');
+  perform public.found_it_house('piece', 'Closet', '{"name": "Shoe rack", "kind": "shelf", "count": 2}');
+  q := public.found_it_place(null, 'Closet', 'Bookshelf, top shelf'); q2 := public.found_it_place(null, 'closet', 'Blue bin, bookshelf, bottom shelf');
+  perform public.found_it_house('piece', 'closet', '{"old": "bookshelf", "name": "James''s shelf", "kind": "shelf", "count": 5, "parts": [["Top shelf", "shelf 1"], ["Bottom shelf", "shelf 5"]]}');
+  a := public.found_it_all(); assert (select p->>'spot' from jsonb_array_elements(a->'places') p where (p->>'id')::uuid = q) = 'James''s shelf, shelf 1'; assert (select p->>'spot' from jsonb_array_elements(a->'places') p where (p->>'id')::uuid = q2) = 'Blue bin, James''s shelf, shelf 5';
+  assert (select r->'furn'->0->>'name' from jsonb_array_elements(a->'family'->'rooms') r where r->>'name' = 'Closet') = 'James''s shelf', 'order stays';
+  perform pg_temp.fails($q$ select public.found_it_house('piece', 'Closet', '{"old": "Shoe rack", "name": "james''s SHELF"}') $q$, 'same name');
+  perform pg_temp.fails($q$ select public.found_it_house('piece', 'Closet', '{"name": "X", "kind": "<b>"}') $q$, 'bad piece');
+  perform pg_temp.fails($q$ select public.found_it_house('rename', 'Closet', '{"name": "Garage"}') $q$, 'same name');
+  perform public.found_it_house('rename', 'closet', '{"name": "Our closet"}'); perform public.found_it_room_mark('Our closet', 'done'); a := public.found_it_all();
+  assert (select count(*) from jsonb_array_elements(a->'places') p where p->>'room' = 'Our closet') = 2; assert (select jsonb_array_length(r->'furn') from jsonb_array_elements(a->'family'->'rooms') r where r->>'name' = 'Our closet') = 2, 'marking a room keeps its furniture';
+  perform public.found_it_house('unpiece', 'Our closet', '{"old": "Shoe rack"}'); perform public.found_it_place_delete(q); perform public.found_it_place_delete(q2);
+  assert (select jsonb_array_length(r->'furn') from jsonb_array_elements(public.found_it_all()->'family'->'rooms') r where r->>'name' = 'Our closet') = 1;
+end $$;
 select pg_temp.fails(format($q$ insert into storage.objects (bucket_id,name) values ('found-it','%s/../x.jpg') $q$, (select v from t where k='fam')), 'row-level');
 select pg_temp.fails($q$ select public.found_it_place(null,'A','','x','<script>') $q$, 'bad photo');
 select pg_temp.fails($q$ select * from found_it.items $q$, 'permission denied');

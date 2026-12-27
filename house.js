@@ -1,0 +1,67 @@
+// The house: rooms, the furniture in each, and the shelves, drawers or bins in each piece. No page code here (test/house.test.mjs).
+// A piece: { name: 'Left bookshelf', kind: 'shelf', count: 5, first: 'top' }. Number 1 is at the `first` end.
+export const flat = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’`]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const own = (s) => /^\S+('s|s')(\s|$)/i.test(s); // "James's nightstand" keeps its capital
+export const low = (s) => (/^[A-Z][a-z]/.test(s) && !own(s) ? s[0].toLowerCase() + s.slice(1) : s);
+export const the = (s) => (own(s) ? s : 'the ' + low(s));
+export const KINDS = { shelf: ['shelf', 'shelves'], drawer: ['drawer', 'drawers'], bin: ['bin', 'bins'], box: ['box', 'boxes'], basket: ['basket', 'baskets'], cubby: ['cubby', 'cubbies'], hook: ['hook', 'hooks'], section: ['section', 'sections'] };
+export const kindOf = (w) => { const x = flat(w); return Object.keys(KINDS).find((k) => KINDS[k].includes(x)) || ({ tote: 'bin', totes: 'bin', tub: 'bin', tubs: 'bin', container: 'bin', containers: 'bin', crate: 'box', crates: 'box', cubbyhole: 'cubby', cubbyholes: 'cubby', compartment: 'section', compartments: 'section', level: 'shelf', levels: 'shelf', row: 'shelf', rows: 'shelf', tier: 'shelf', tiers: 'shelf', doors: 'section' }[x]) || ''; };
+const across = (p) => ['left', 'right'].includes(p.first);
+// The names of its parts, number 1 first
+export function parts(p) {
+  const n = Math.min(30, Math.max(0, +p?.count || 0)), k = KINDS[p?.kind] ? p.kind : ''; if (!n || !k) return [];
+  if (n === 1) return [cap(k)]; if (n > 3 || ['bin', 'box', 'basket', 'hook'].includes(k)) return Array.from({ length: n }, (_, i) => `${cap(k)} ${i + 1}`);
+  const row = across(p) ? ['Left', 'Middle', 'Right'] : ['Top', 'Middle', 'Bottom'], at = n === 2 ? [row[0], row[2]] : row; if (['bottom', 'right'].includes(p.first)) at.reverse(); return at.map((x) => `${x} ${k}`);
+}
+// "Shelf 1 (top)"
+export function partHint(p, i) { const n = +p.count; if (n < 2 || !/\d$/.test(parts(p)[i] || '')) return ''; const f = p.first || 'top', other = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[f]; return i === 0 ? f : i === n - 1 ? other : ''; }
+const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, couple: 2 };
+const TH = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'];
+export const num = (w) => (/^\d{1,2}$/.test(w) ? +w : NUM[w] || 0);
+// Which part somebody means: "drawer two", "second shelf", "bottom", "2". Gives its name, or '' when it can't be one of these.
+export function partOf(p, said) {
+  const names = parts(p), n = names.length, w = flat(said).split(' ').filter(Boolean); if (!n || !w.length) return '';
+  const noun = w.map(kindOf).find(Boolean); if (noun && noun !== p.kind && !(['bin', 'box', 'basket'].includes(noun) && ['bin', 'box', 'basket'].includes(p.kind))) return '';
+  const exact = names.find((x) => flat(x) === w.join(' ')); if (exact) return exact; if (n === 1) return names[0];
+  const f = p.first || 'top', flip = ['bottom', 'right'].includes(f), from = /\bfrom (?:the )?(top|bottom|left|right)\b/.exec(w.join(' '))?.[1];
+  let i = 0; for (const x of w) { if (x === 'a' || x === 'an') continue; const v = num(x) || Math.max(0, TH.indexOf(x)) || +(/^(\d{1,2})(st|nd|rd|th)$/.exec(x)?.[1] || 0); if (v) { i = v; break; } }
+  if (i) { if (from && from !== f) i = n + 1 - i; return names[i - 1] || ''; }
+  const at = across(p) ? { left: 1, leftmost: 1, right: n, rightmost: n } : { top: 1, highest: 1, upper: 1, topmost: 1, bottom: n, lowest: n, lower: n, bottommost: n }; let hit = w.map((x) => at[x]).find(Boolean);
+  if (!hit && w.some((x) => ['middle', 'center'].includes(x)) && n % 2) return names[(n - 1) / 2]; if (!hit && w.includes('last')) return names[n - 1];
+  if (hit && flip) hit = n + 1 - hit; return hit ? names[hit - 1] : '';
+}
+export const spotOf = (piece, part) => [piece, piece && part ? low(part) : part].filter(Boolean).join(', ');
+// A place's words taken apart again: { piece, part, other }
+export function splitSpot(pieces, spot) {
+  const s = String(spot || ''), p = [...(pieces || [])].sort((a, b) => b.name.length - a.name.length).find((x) => flat(s) === flat(x.name) || s.toLowerCase().startsWith(x.name.toLowerCase() + ',')); if (!p) return { piece: '', part: '', other: s };
+  const rest = s.slice(p.name.length).replace(/^,\s*/, ''), part = parts(p).find((x) => flat(x) === flat(rest)) || ''; return { piece: p.name, part, other: part ? '' : cap(rest) };
+}
+// Two of the same are left and right, three are left, middle and right, more are numbered from the left.
+export const copies = (name, n) => (n < 2 ? [cap(name)] : n < 4 ? (n === 2 ? ['Left', 'Right'] : ['Left', 'Middle', 'Right']).map((x) => `${x} ${low(name)}`) : Array.from({ length: Math.min(n, 12) }, (_, i) => `${cap(name)} ${i + 1}`));
+const one = (w) => (/(shelves)$/i.test(w) ? w.replace(/ves$/i, 'f') : /(boxes|benches|couches)$/i.test(w) ? w.slice(0, -2) : /ies$/i.test(w) ? w.replace(/ies$/i, 'y') : /[^s]s$/i.test(w) && !/'s$/.test(w) ? w.slice(0, -1) : w);
+const N = '(\\d{1,2}|a couple of|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
+const amount = (s) => num(String(s || '').toLowerCase().replace('a couple of', 'couple'));
+const FILL = /^(?:(?:and|then|okay|ok|so|um+|uh+|also|now|next|there's|there is|there are|i have|i've got|we have|we've got|it has|has|have|got|plus|well|there|here's|in there|we|i|my list is|let's see)[\s,]+)+/i;
+const IN_ROOM = "(?:room|closet|garage|attic|basement|bedroom|kitchen|shed|pantry|bathroom|office|playroom|hallway|den|cellar|mudroom|laundry|nursery|study|library)";
+// "In the storage room there are three bookshelves with five shelves each. In my closet, 8 storage bins." → pieces to look over
+export function readHouse(text, rooms = [], room = '') {
+  const t = ' ' + String(text || '').replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim() + ' ', out = [];
+  const bits = t.split(/[.;\n:]\s|,\s|\s(?:and then|and|then|plus)\s(?=(?:my|the|our|in|on|a|an|one|two|three|four|five|six|seven|eight|nine|ten|another|\d+|there|\S+'s?)\s)/i).map((x) => x.trim()).filter(Boolean);
+  const names = [...rooms].sort((a, b) => b.length - a.length);
+  for (let s of bits) {
+    s = s.replace(/[,.;:]+$/, '').replace(FILL, '').trim(); if (!s) continue;
+    const np = (x) => flat(x).replace(/'/g, ''), f = np(s).replace(/^(?:in|for|inside|on to|onto)?\s*(?:the|my|our)?\s*/, ''), known = names.find((r) => f === np(r) || f.startsWith(np(r) + ' ')), rx = known ? new RegExp(`^(?:in\\s+|for\\s+|inside\\s+)?(?:(?:the|my|our)\\s+)?\\S+(?:\\s+\\S+){${known.split(' ').length - 1}}`, 'i') : new RegExp(`^(?:(?:in|for|inside)\\s+(?:the|my|our)?\\s*|(?:the|my|our)\\s+(?=[\\w' ]{0,24}${IN_ROOM}\\s+(?:has|have)\\b))([\\w' ]{0,24}?${IN_ROOM}(?:\\s+(?:room|closet))?)(?=\\s|$)`, 'i'), m = rx.exec(s);
+    if (m && (known || m[1])) { const all = /^(?:in|for|inside)\s/i.test(s) || known; if (all || m[1]) { room = known || cap(m[1].trim()); s = s.slice(m[0].length).replace(/^[\s,]+/, '').replace(FILL, '').trim(); if (!s) continue; } }
+    const each = new RegExp(`^${N}\\s+([a-z]+)\\s+(?:each|in each|on each)$`, 'i').exec(s); if (each && kindOf(each[2]) && out.length) { const last = out[out.length - 1]; for (const y of out.filter((z) => z.set === last.set)) { y.kind = kindOf(each[2]); y.count = amount(each[1]); } continue; }
+    let w = new RegExp(`^(.*?)\\s*(?:that |which )?(?:each )?(?:with|has|have|having)\\s+(?:about )?${N}\\s+([a-z]+)(?:\\s+(?:each|in it|in them|on it))?$`, 'i').exec(s), count = 0, kind = '', name = s;
+    if (w && kindOf(w[3])) { count = amount(w[2]); kind = kindOf(w[3]); name = w[1].replace(FILL, '').replace(/\beach\b/i, '').trim(); if (!name) { const last = out[out.length - 1]; if (last) for (const x of out.filter((y) => y.set === last.set)) { x.kind = kind; x.count = count; } continue; } }
+    let side = /\s+(?:on|against|at|to) (?:the )?(?:far )?(left|right|middle|center|back)(?:most)?(?: side| wall| hand side)?\b/i.exec(name); if (side) { name = name.replace(side[0], ' ').trim(); side = side[1].toLowerCase(); }
+    name = name.replace(/\b(left|right)most\b/i, '$1').replace(/^(?:the|my|our|another|some)\s+/i, ''); const q = new RegExp(`^${N}\\s+(.+)$`, 'i').exec(name); let many = 1; if (q) { many = amount(q[1]) || 1; name = q[2]; } name = name.replace(/^(?:other|more)\s+/i, '').trim(); if (!name || name.length > 40) continue;
+    const last = name.split(' ').pop(), lk = kindOf(last);
+    if (!count && lk && many > 1 && /s$/i.test(last)) { kind = lk; count = many; many = 1; } else if (many > 1) name = name.replace(/\S+$/, one(last));
+    if (side) name = `${side} ${low(name)}`;
+    const set = out.length + 1; for (const x of copies(name.replace(/\bnight stand\b/i, 'nightstand').replace(/\bbook shel(f|ves)\b/i, 'bookshel$1'), many)) if (!out.some((y) => flat(y.name) === flat(x) && flat(y.room) === flat(room))) out.push({ room, name: x.slice(0, 40), kind, count: Math.min(count, 30), first: ['bin', 'box', 'basket'].includes(kind) ? 'left' : 'top', set });
+  }
+  return out.map(({ set, ...x }) => x);
+}
