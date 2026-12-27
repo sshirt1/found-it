@@ -1,6 +1,7 @@
 // "Fill it in with photos": pictures of a room and of the inside of its cabinets, kept ready for Claude to read through the connector
 // (supabase/functions/found-it). Claude marks the room photos and saves what's where; here people check its guesses and can undo it.
 import { marksOf } from './house.js';
+import { spotOrder } from './list.js';
 let X = null; export const setup = (x) => { X = x; }; const $ = (id) => document.getElementById(id), esc = (s) => X.esc(s), eq = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const CLOSED = ['cabinet', 'drawer', 'bin', 'box', 'basket'], LOOK = { photos: 0 };
 const shots = () => X.D().shots || [], waiting = (rm) => shots().filter((s) => !s.done && (!rm || eq(s.room, rm))); export const shotFiles = () => shots().filter((s) => !s.done).flatMap((s) => s.parts);
@@ -8,7 +9,14 @@ export const toCheck = (rm) => X.D().items.filter((i) => (i.info?.unsure || i.in
 // Every cabinet, drawer and bin of a room that has to be opened, and whether that's done
 export function insides(rm) {
   const seen = new Set(), l = []; for (const k of marksOf(rm)) if (CLOSED.includes(k.k) && !seen.has(k.s.toLowerCase())) { seen.add(k.s.toLowerCase()); l.push(k.s); }
-  return l.map((s) => { const n = X.within(rm.name, s).length, mine = shots().filter((z) => eq(z.room, rm.name) && (eq(z.spot, s) || z.spot.toLowerCase().startsWith(s.toLowerCase() + ','))); return { s, n, wait: mine.filter((z) => !z.done).length, done: n > 0 || mine.some((z) => z.done) }; });
+  return state(rm, l);
+}
+// How far each spot is: things in it, photos waiting, or looked at. A saved place with nothing in it is empty.
+const state = (rm, l) => l.map((s) => { const low = s.toLowerCase(), n = X.within(rm.name, s).length, mine = shots().filter((z) => eq(z.room, rm.name) && (eq(z.spot, s) || z.spot.toLowerCase().startsWith(low + ','))), empty = !n && X.placesIn(rm.name).some((p) => eq(p, s) || p.toLowerCase().startsWith(low + ',')); return { s, n, empty, wait: mine.filter((z) => !z.done).length, done: n > 0 || empty || mine.some((z) => z.done) }; });
+// Everything else that has a name: open shelves, the top of a bookcase, the floor. A photo of one says which one it is, so Claude doesn't have to ask.
+export function opens(rm) {
+  const shut = insides(rm).map((x) => x.s.toLowerCase()), seen = new Set(), l = []; for (const s of [...X.spotsIn(rm.name), ...X.placesIn(rm.name)]) { const k = s.toLowerCase(); if (seen.has(k) || shut.some((c) => k === c || k.startsWith(c + ','))) continue; seen.add(k); l.push(s); }
+  return state(rm, l.sort(spotOrder));
 }
 export function roomCard(rm) {
   const l = insides(rm), done = l.filter((x) => x.done).length, w = waiting(rm.name).length, c = toCheck(rm.name).length;
@@ -43,13 +51,16 @@ async function many(room, files, o) {
 
 // ---- the page ----
 const words = (rm) => `Fill in my ${/^my /i.test(rm) ? rm.slice(3) : /^[A-Z][a-z]+( [a-z]+)*$/.test(rm) && !/'|’/.test(rm) ? rm.toLowerCase() : rm} in Found It.`;
+const tiles = (l) => `<div class="ins3">${l.map((x) => `<div><button class="alt${x.wait ? ' wait' : x.done ? ' ok2' : ''}" data-f="in" data-spot="${esc(x.s)}"><b>${esc(x.s)}</b><span>${x.wait ? `📷 ${X.many(x.wait, 'photo')} ready` : x.n ? `✓ ${X.many(x.n, 'thing')}` : x.empty ? '✓ Empty' : x.done ? '✓ Looked at' : 'Take a photo'}</span></button>${x.n || x.wait || x.empty ? '' : `<button class="link" data-f="empty" data-spot="${esc(x.s)}" aria-label="${esc(x.s)} is empty">It's empty</button>`}</div>`).join('')}</div>`;
 export function page(name) {
-  const rm = X.roomNamed(name), w = waiting(rm.name), l = insides(rm), done = l.filter((x) => x.done).length, maps = rm.maps || [], on = X.D().claude?.on && X.D().claude?.at, others = w.filter((s) => !s.map && !l.some((x) => eq(x.s, s.spot))), wideWait = (m) => w.some((s) => s.map === m.id);
+  const rm = X.roomNamed(name), w = waiting(rm.name), l = insides(rm), done = l.filter((x) => x.done).length, sh = opens(rm), maps = rm.maps || [], on = X.D().claude?.on && X.D().claude?.at, others = w.filter((s) => !s.map && ![...l, ...sh].some((x) => eq(x.s, s.spot))), wideWait = (m) => w.some((s) => s.map === m.id);
   $('app').innerHTML = X.hero(`Fill in ${esc(rm.name)}`, 'With photos and Claude', X.roomLink(rm.name)) + `<main class="wrap"><p class="hint" id="fsay" role="status"></p>
     <div class="card" style="margin-top:0"><h2 class="st"><i>1</i>The room</h2><p class="hint">Take a photo of each wall, with the doors closed. These become the map.</p>${maps.length ? `<div class="thumbs">${maps.map((m) => `<div><img src="${esc(m.thumb)}" alt=""><b>${esc(m.name || 'Photo')}</b><span>${wideWait(m) ? '📷 Ready for Claude' : m.marks.length ? `✓ ${X.many(m.marks.length, 'place')}` : 'Not marked yet'}</span>${wideWait(m) ? '' : `<button class="link" data-f="again" data-id="${esc(m.id)}">${m.marks.length ? 'Read it again' : 'Give it to Claude'}</button>`}</div>`).join('')}</div>` : ''}
       <div class="row"><button class="${maps.length ? 'alt' : 'go'}" data-f="wide" data-from="cam">Take a photo</button><button class="alt" data-f="wide" data-from="libs">Choose photos</button></div></div>
-    <div class="card"><h2 class="st"><i>2</i>What's inside</h2>${l.length ? `<p class="hint">${done} of ${l.length} done. Open one, tap it here, and take a photo straight on.</p><div class="meter"><i style="width:${done / l.length * 100}%"></i></div><div class="ins3">${l.map((x) => `<button class="alt${x.wait ? ' wait' : x.done ? ' ok2' : ''}" data-f="in" data-spot="${esc(x.s)}"><b>${esc(x.s)}</b><span>${x.wait ? `📷 ${X.many(x.wait, 'photo')} ready` : x.n ? `✓ ${X.many(x.n, 'thing')}` : x.done ? '✓ Looked at' : 'Take a photo'}</span></button>`).join('')}</div>` : `<p class="hint">${maps.length ? 'Cabinets, drawers and bins show up here once the room photo is marked. Claude does that, or tap Change above the photo in the room.' : 'Cabinets, drawers and bins show up here once Claude has marked the room photo.'} Open shelves don't need this.</p>`}
-      <details ${others.length ? 'open' : ''}><summary>A crowded shelf, or anything else</summary><p class="hint">Get close to books, games and small labels, one shelf at a time.</p>${others.length ? `<p class="hint">📷 ${X.many(others.length, 'photo')} ready</p>` : ''}<div class="row"><button class="alt" data-f="any" data-from="cam">Take a photo</button><button class="alt" data-f="any" data-from="libs">Choose photos</button></div></details></div>
+    <div class="card"><h2 class="st"><i>2</i>What's inside</h2>${l.length ? `<p class="hint">${done} of ${l.length} done. Open one, tap it here, and take a photo straight on.</p><div class="meter"><i style="width:${done / l.length * 100}%"></i></div>${tiles(l)}` : `<p class="hint">${maps.length ? 'Cabinets, drawers and bins show up here once the room photo is marked. Claude does that, or tap Change above the photo in the room.' : 'Cabinets, drawers and bins show up here once Claude has marked the room photo.'} Open shelves don't need this.</p>`}
+    </div>${sh.length ? `
+    <div class="card"><h2 class="st"><i>+</i>Open shelves</h2><p class="hint">For a crowded shelf. Tap the one you're photographing, so Claude knows which it is. Get close, with the front of each box showing.</p>${sh.length > 12 ? `<details ${sh.some((x) => x.wait) ? 'open' : ''}><summary>All ${sh.length} shelves</summary>${tiles(sh)}</details>` : tiles(sh)}</div>` : ''}
+    <div class="card"><h2 style="font-size:21px">Anything else</h2><p class="hint">For a spot that isn't listed above. Claude will ask you where it is.</p>${others.length ? `<p class="hint">📷 ${X.many(others.length, 'photo')} ready</p>` : ''}<div class="row"><button class="alt" data-f="any" data-from="cam">Take a photo</button><button class="alt" data-f="any" data-from="libs">Choose photos</button></div></div>
     <div class="card"><h2 class="st"><i>3</i>Ask Claude</h2>${w.length ? `<p><b>${X.many(w.length, 'photo')} ready.</b> ${on ? 'Say this to Claude:' : ''}</p>` : `<p class="hint">${on ? 'When your photos are ready, say this to Claude:' : 'Connect Claude once, and it can read your photos and save the lists here.'}</p>`}${on ? `<p class="say2">${esc(words(rm.name))}</p><div class="row"><a class="go btn" href="https://claude.ai/new?q=${encodeURIComponent(words(rm.name))}" target="_blank" rel="noopener">Open Claude</a><button class="alt" data-f="copy">Copy it</button></div><p class="hint" style="margin-top:10px">Come back here when it's done. It may ask you a question or two first.</p>` : '<div class="row"><button class="go" data-go="connect">Connect Claude</button></div>'}${w.length ? '<div class="row"><button class="link warn" data-f="drop">Throw away the waiting photos</button></div>' : ''}</div>
     ${checks(rm.name)}${log(rm.name)}</main>`;
   document.querySelector('main').onclick = (e) => tap(e, rm.name);
@@ -58,6 +69,7 @@ async function tap(e, room) {
   const b = e.target.closest('[data-f]'), s = b?.dataset; if (!s) return; const rm = room && X.roomNamed(room);
   if (s.f === 'wide' || s.f === 'any') many(room, await X.chooseMany(s.from), { wide: s.f === 'wide' });
   else if (s.f === 'in') many(room, await X.chooseMany('libs'), { spot: s.spot });
+  else if (s.f === 'empty') { if (await X.act(() => X.placeAt(room, s.spot), 'Marked empty')) again(room); }
   else if (s.f === 'again') { const m = rm.maps.find((x) => x.id === s.id); try { const f = await (await fetch(await X.fullPhoto(m.photo))).blob(); many(room, [f], { map: m.id }); } catch (x) { X.toast('The photo couldn\'t be opened. Check your internet.'); } }
   else if (s.f === 'copy') { try { await navigator.clipboard.writeText(words(room)); X.toast('Copied'); } catch (x) { X.toast('Just say it to Claude in your own words.'); } }
   else if (s.f === 'drop') { if (await X.ask('Throw away the waiting photos?', 'Claude hasn\'t read them yet. Your map photos stay.', 'Throw away')) { const l = waiting(room); await X.act(async () => { for (const x of l) await X.dropPhotos(await X.rpc('shot', { p_do: 'drop', p_arg: { id: x.id } })); }); again(room); } }
