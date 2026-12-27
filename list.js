@@ -218,6 +218,12 @@ export function splitThings(text, mine = []) {
   let t = String(text || '').replace(/[’`]/g, "'").replace(/\b(\d),(\d{3})\b/g, '$1$2').trim(); if (!t) return [];
   TOGETHER.concat('pack and play').forEach((p) => { t = t.replace(new RegExp('\\b' + p + '\\b', 'gi'), (m) => m.replace(/ and /i, ' \u0001 ')); });
   const known = new Set([...PHRASES, ...mine.map(flat).filter((x) => x.includes(' '))]);
+  // Somebody who says commas has said where one thing ends: only the "and" before the last one ("cups, bowls and plates") still counts. A pause (two commas) is only a guess.
+  if (/[^,]\s*,(?!,)\s*[^,\s]/.test(t.replace(/^[\s,.;:]+/, ''))) {
+    const out = [], add = (c) => { const clean = tidy(c || ''); if (!clean || NOTHING.test(clean) || only(clean)) return; const x = cap(clean.replace(/\u0001/g, 'and').replace(/\s+/g, ' ')).slice(0, 80).trim(); if (x && !out.some((y) => flat(y) === flat(x)) && !/^(?:empty|nothing|not much)(?: (?:in|on) (?:it|there|here))?$/.test(flat(x))) out.push(x); };
+    for (const s of t.split(/[;:!?\n•]+|\.(?=\s|$)/)) { const c = s.split(/,+/).filter((x) => x.trim()); c.forEach((x, i) => { const m = i && i === c.length - 1 ? x.split(/\sand\s(?!.*\sand\s)/i) : [x]; m.forEach(add); }); }
+    return out;
+  }
   const chunks = t.split(/[,;:!?\n•]+|\.(?=\s|$)|\s(?:and then|and also|and|also|plus|as well as|um+|uh+|next is|next up)(?=\s|$)|\s(?:i've got|i have|we have|we've got|there's|there is|there are)\s/i);
   const out = [], seen = new Set();
   for (const c of chunks) {
@@ -230,10 +236,11 @@ export function splitThings(text, mine = []) {
   return out;
 }
 // The words a phone has heard so far. Some send each part, some send the whole thing again each time.
-export function joinHeard(parts) {
+export function joinHeard(said) {
+  const parts = said.map((p) => String(p || '').replace(/\s*,?\s*\b(?:comma|coma)\b\s*,?/gi, ', ').replace(/^\s*, /, ', ')); // the word, when the phone writes it out
   const out = []; for (const p of parts) { const t = String(p || '').trim(); if (!t) continue; const last = out[out.length - 1]; if (last && flat(t).startsWith(flat(last))) out[out.length - 1] = t; else out.push(t); }
   // a pause is as good as a comma, unless the sentence was plainly not over
-  return out.reduce((a, t) => (a ? a + (/(?:^|\s)(?:and|a|an|the|my|our|of|with|some|in|on|for|i have|i've got|there's|here's|is|are|um|uh)$/i.test(a) || /^(?:of|with|and|for|in|on)\s/i.test(t) ? ' ' : /[,.;:]$/.test(a) ? ' ' : ', ') + t : t), '');
+  return out.reduce((a, t) => (a ? a + (/^,/.test(t) ? '' : /(?:^|\s)(?:and|a|an|the|my|our|of|with|some|in|on|for|i have|i've got|there's|here's|is|are|um|uh)$/i.test(a) || /^(?:of|with|and|for|in|on)\s/i.test(t) ? ' ' : /[,.;:]$/.test(a) ? ' ' : ',, ') + t : t), '');
 }
 
 // Left before center before right, then top to bottom, then by number, so a room's shelves list in the order you'd see them.

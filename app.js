@@ -177,17 +177,16 @@ function showAnswer() { $('told').innerHTML = `<div class="ans"><p>${esc(answer)
 function askAloud() {
   if (endAsk) { endAsk(); return; }
   if (!Heard) { $('q').focus(); toast('Tap the microphone on your keyboard, then ask.'); return; }
-  const box = $('q'), b = $('ask'); let text = '', why = '', over = false; const r = new Heard(); r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = false; try { speechSynthesis.cancel(); } catch (e) { /* */ }
+  const box = $('q'), b = $('ask'); let text = '', over = false, tries = 0, h = null;
   const reset = () => { over = true; clearTimeout(t); endAsk = null; b.classList.remove('on'); b.setAttribute('aria-label', 'Ask out loud'); box.placeholder = 'What are you looking for?'; };
-  const done = () => {
-    if (over) return; reset(); if (!text.trim()) { box.value = ''; if (why && !['no-speech', 'aborted'].includes(why)) { box.focus(); toast(why === 'not-allowed' ? 'The microphone is turned off for this page. Use the one on your keyboard.' : 'Listening doesn\'t work here. Use the microphone on your keyboard.'); } else toast('I didn\'t hear anything. Tap the microphone and try again.'); return; }
+  const done = (why) => {
+    if (over) return; if (!text.trim() && micOK && ['aborted', 'stuck', 'audio-capture'].includes(why) && tries++ < 3) { setTimeout(() => { if (!over) go(); }, 300 * tries); return; }
+    reset(); if (!text.trim()) { box.value = ''; if (why && !['no-speech', 'aborted', 'stuck'].includes(why) && !micOK) { box.focus(); toast(why === 'not-allowed' ? 'The microphone is turned off for this page. Use the one on your keyboard.' : 'Listening doesn\'t work here. Use the microphone on your keyboard.'); } else toast('I didn\'t hear anything. Tap the microphone and try again.'); return; }
     if (where()) return; answer = reply(text); render(); scrollTo(0, 0); sayIt(answer);
   };
-  const t = setTimeout(() => { try { r.stop(); } catch (e) { /* */ } setTimeout(done, 800); }, 9000);
-  endAsk = () => { try { r.stop(); } catch (e) { /* */ } setTimeout(done, 1200); };
-  r.onresult = (e) => { if (over) return; text = joinHeard(Array.from(e.results, (x) => x[0]?.transcript || '')); box.value = text; }; r.onerror = (e) => { why = e.error; }; r.onend = done;
-  b.classList.add('on'); b.setAttribute('aria-label', 'Stop listening'); box.value = ''; box.placeholder = 'Listening…';
-  try { r.start(); } catch (e) { why = 'broken'; done(); }
+  const go = () => { h = hear({ long: false, ready: () => { if (!over) box.placeholder = 'Listening…'; }, go: (x) => { if (over) return; text = x.replace(/,,/g, ','); box.value = text; }, end: done }); };
+  const t = setTimeout(() => h.stop(), 9000); endAsk = () => h.stop();
+  b.classList.add('on'); b.setAttribute('aria-label', 'Stop listening'); box.value = ''; box.placeholder = 'One second…'; go();
 }
 
 // ---- rooms to go through ----
@@ -406,25 +405,26 @@ async function changePiece(room, name) {
 }
 // Say or type the furniture: "three bookshelves with five shelves each, James's nightstand with one drawer"
 function sayPieces(room) {
-  let list = [], live = '', typing = !Heard, note = ''; const names = () => roomList().map((x) => x.name), d = dlg('<div id="tk"></div>'); d.className = 'talk';
-  const add = (t) => { let last = list[list.length - 1]?.room || room; for (const p of readHouse(t, names(), last)) if (!list.some((x) => x.name.toLowerCase() === p.name.toLowerCase() && x.room === p.room)) list.push({ ...p, room: p.room || room }); };
+  let list = [], live = '', typing = !Heard || noMic, note = ''; const knows = roomList().some((x) => x.furn.length); const names = () => roomList().map((x) => x.name), d = dlg('<div id="tk"></div>'); d.className = 'talk';
+  const add = (t) => { let last = list[list.length - 1]?.room || room; for (const p of readHouse(t.replace(/,,/g, ','), names(), last)) if (!list.some((x) => x.name.toLowerCase() === p.name.toLowerCase() && x.room === p.room)) list.push({ ...p, room: p.room || room }); };
+  const EG2 = '<p class="hint" style="margin-top:8px">Like “three bookshelves with five shelves each, a nightstand with two drawers”.</p>', start = () => { note = ''; live = ''; listen((t) => { live = t; if (d.open) draw(); }, (why) => { live = ''; note = WHY[why] || ''; if (why && !WHY[why]) { typing = true; note = 'Listening doesn\'t work here. Tap the box and use the microphone on your keyboard.'; } if (d.open) draw(); }, add); draw(); };
   const cards = (l) => l.map((p, i) => `<div class="tight"><button class="t" data-ed="${i}">${esc(p.name)}<span>${esc([p.room, p.kind && p.count ? many(p.count, '§').replace(/§s?/, KINDS[p.kind][p.count === 1 ? 0 : 1]) : ''].filter(Boolean).join(' · '))}</span></button><button class="link warn" data-rmp="${i}" aria-label="Remove ${esc(p.name)}">✕</button></div>`).join('');
   const draw = () => {
-    const on = !!ear, shown = on && live ? [...list, ...readHouse(live, names(), list[list.length - 1]?.room || room)] : list;
-    if (on && $('heard')) { $('heard').textContent = live ? '“' + live.slice(-90) + '”' : 'Listening…'; $('list').innerHTML = cards(shown); return; }
-    $('tk').innerHTML = `<h2>${on ? 'Listening' : list.length ? many(list.length, 'piece') : 'What holds your things?'}</h2>${on ? '<p class="heard" id="heard">Listening…</p>' : list.length ? '<p class="hint" style="margin-top:4px">Tap one to fix it.</p>' : `<div class="eg"><p>In ${esc(the(room))}: “<b>Three bookshelves with five shelves each. James's nightstand with two drawers. Eight storage bins.</b>”</p></div>`}${note ? `<p class="note">${note}</p>` : ''}
+    const on = !!ear, shown = on && live ? [...list, ...readHouse(live.replace(/,,/g, ','), names(), list[list.length - 1]?.room || room)] : list;
+    if (on && $('heard')) { $('heard').textContent = hearing(live); $('list').innerHTML = cards(shown); return; }
+    $('tk').innerHTML = `<h2>${on ? 'Listening' : list.length ? many(list.length, 'piece') : 'What holds your things?'}</h2>${on ? `<p class="heard" id="heard">${hearing('')}</p>${knows || list.length ? '' : EG2}` : list.length ? '<p class="hint" style="margin-top:4px">Tap one to fix it.</p>' : ''}${note ? `<p class="note">${note}</p>` : ''}
       <div id="list">${cards(shown)}</div>${typing && !on ? `<label for="ty">${Heard ? 'Type it' : 'Tap here, then the microphone on your keyboard'}</label><textarea class="f" id="ty" rows="3" placeholder="A dresser with six drawers, a shoe rack with three shelves"></textarea><div class="row"><button class="${list.length ? 'alt' : 'go'}" data-a="read">Add to the list</button></div>` : ''}
-      <div class="foot">${on ? '<button class="go stop" data-a="stop"><i></i> Stop</button>' : `${Heard ? `<button class="${list.length ? 'alt' : 'go'}" data-a="talk">${ICON.mic} ${list.length ? 'Say more' : 'Start talking'}</button>` : ''}${list.length ? '<button class="go" data-a="save">Save</button>' : ''}`}</div>${on ? '' : `<div class="row small">${Heard && !typing ? '<button class="link" data-a="type">Type it instead</button>' : ''}<button class="link" data-a="x">Close</button></div>`}`;
+      <div class="foot">${on ? '<button class="go stop" data-a="stop"><i></i> Stop</button>' : `${Heard ? `<button class="${list.length ? 'alt' : 'go'}" data-a="talk">${ICON.mic} ${list.length ? 'Say more' : 'Start talking'}</button>` : ''}${list.length ? '<button class="go" data-a="save">Save</button>' : ''}`}</div>${on ? '<div class="row small"><button class="link" data-a="type">Type it instead</button><button class="link" data-a="x">Close</button></div>' : `<div class="row small">${Heard && !typing ? '<button class="link" data-a="type">Type it instead</button>' : ''}<button class="link" data-a="x">Close</button></div>`}`;
   };
   d.onclose = () => { hush(false); d.className = ''; d.onclick = null; };
   d.onclick = async (e) => {
-    const b = e.target.closest('button'); if (!b) return; const s = b.dataset; if (ear && s.a !== 'stop') return;
+    const b = e.target.closest('button'); if (!b) return; const s = b.dataset; if (ear && !['stop', 'type', 'x'].includes(s.a)) return;
     if (s.rmp) { list.splice(+s.rmp, 1); draw(); } else if (s.ed) { const p = list[+s.ed], g = await pieceForm(p.room, p); if (g === 'gone') list.splice(+s.ed, 1); else if (g) list[+s.ed] = { ...g[0], room: p.room }; draw(); }
-    else if (s.a === 'talk') { note = ''; listen((t) => { live = t; if (d.open) draw(); }, (why) => { live = ''; if (why && why !== 'quiet') { typing = true; note = 'Listening doesn\'t work here. Tap the box and use the microphone on your keyboard.'; } if (d.open) draw(); }, add); draw(); }
-    else if (s.a === 'stop') { b.disabled = true; await hush(); } else if (s.a === 'type') { typing = true; draw(); $('ty').focus(); } else if (s.a === 'read') { const v = $('ty').value; if (!v.trim()) return; const n = list.length; add(v); draw(); if (list.length === n) toast('I didn\'t catch any furniture there. Try “a dresser with six drawers”.'); } else if (s.a === 'x') shut();
+    else if (s.a === 'talk') start();
+    else if (s.a === 'stop') { b.disabled = true; await hush(); } else if (s.a === 'type') { typing = true; if (ear) await hush(); draw(); $('ty').focus(); } else if (s.a === 'read') { const v = $('ty').value; if (!v.trim()) return; const n = list.length; add(v); draw(); if (list.length === n) toast('I didn\'t catch any furniture there. Try “a dresser with six drawers”.'); } else if (s.a === 'x') shut();
     else if (s.a === 'save') { b.disabled = true; const ok = await act(async () => { while (list.length) { const { room: rm, ...p } = list[0]; if (!roomNamed(rm)?.furn.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) await rpc('house', { p_do: 'piece', p_room: rm, p_arg: p }); list.shift(); } }, 'Saved'); if (ok) { shut(); render(); } else draw(); }
   };
-  draw();
+  if (typing) draw(); else start();
 }
 
 // ---- building a piece section by section ---- columns side by side, each with shelves, a hanging rod, drawers or bins from the top down
@@ -688,36 +688,59 @@ const read = (text) => readList(text, mineNow(), T.at, roomList());
 const stash = () => { try { sessionStorage.setItem('foundIt.said', JSON.stringify(T)); } catch (e) { /* */ } }; // so a call or a reload doesn't lose the list
 function take(text) { if (!T || !text.trim()) return; const r = read(text); T.secs = merged(r.secs); T.at = r.at; stash(); }
 const dropDraft = () => { T = null; try { sessionStorage.removeItem('foundIt.said'); } catch (e) { /* */ } };
-// Listening. Phones stop by themselves after a pause, so it starts again until the person taps Stop.
+// ---- the microphone ---- a phone has one, and it takes a moment to let go. A new session on top of an old one hears nothing, so there is only ever one, and one that hangs is replaced.
+let micNow = null, micOK = false, noMic = false, fails = 0, waiting = [];
+const letGo = (r) => { if (micNow === r) { micNow = null; waiting.splice(0).forEach((f) => f()); } };
+const freeMic = () => (micNow ? new Promise((ok) => { const r = micNow; setTimeout(() => letGo(r), 1000); waiting.push(ok); try { r.abort(); } catch (e) { letGo(r); } }) : null);
+// One session: text(so far) while it hears, ready() once it's on, end(why) exactly once
+function hear({ go: text, ready, end, long = true }) {
+  let r = null, over = false, on = false, why = '', heard = false, t1 = 0, t2 = 0;
+  const fin = (w) => { clearTimeout(t1); clearTimeout(t2); if (!over) { over = true; end(w); } }, drop = (w) => { why = w; const me = r; try { me.abort(); } catch (e) { /* */ } setTimeout(() => { letGo(me); fin(w); }, 700); };
+  const run = () => {
+    if (over) return; const me = r = micNow = new Heard(); r.lang = navigator.language || 'en-US'; r.continuous = long; r.interimResults = true;
+    r.onstart = r.onaudiostart = () => { micOK = true; noMic = false; fails = 0; clearTimeout(t1); if (!on && !over) { on = true; ready?.(); } };
+    r.onspeechstart = () => { if (!heard) { clearTimeout(t2); t2 = setTimeout(() => { if (!heard && !over) drop('stuck'); }, 5000); } }; // somebody is talking and no words come
+    r.onresult = (e) => { micOK = heard = true; clearTimeout(t1); clearTimeout(t2); if (!over) text(joinHeard(Array.from(e.results, (x) => x[0]?.transcript || ''))); };
+    r.onerror = (e) => { why ||= e.error; }; r.onend = () => { letGo(me); fin(why); };
+    if (micOK) t1 = setTimeout(() => { if (!on && !over) drop('stuck'); }, 2500); // not the first time: then the phone may be asking for permission
+    try { r.start(); } catch (e) { letGo(me); fin(e.name === 'InvalidStateError' ? 'stuck' : 'broken'); }
+  };
+  try { if (window.speechSynthesis?.speaking) speechSynthesis.cancel(); } catch (e) { /* */ }
+  const w = freeMic(); if (w) w.then(run); else run(); // straight away when it can, since some phones only allow it during the tap
+  return {
+    stop() { if (over) return; if (!r) { fin(''); return; } const me = r; try { me.stop(); } catch (e) { letGo(me); fin(''); return; } setTimeout(() => { if (micNow === me) try { me.abort(); } catch (e) { letGo(me); } fin(''); }, 1500); },
+    kill() { over = true; clearTimeout(t1); clearTimeout(t2); if (micNow === r && r) try { r.abort(); } catch (e) { letGo(r); } }, // it still says when it has let go
+  };
+}
+// Listening for a list. Phones stop by themselves after a pause, so it starts again until the person taps Stop.
 let ear = null;
 function listen(show, over, sink = take) {
-  const me = ear = { on: true, text: '', done: null }; let quiet = 0, quick = 0;
-  const finish = (why) => { if (ear !== me) return; ear = null; clearTimeout(me.t); over(why); me.done?.(); };
+  const me = ear = { on: true, text: '', done: null, ready: false, h: null }; let quiet = 0, bad = 0;
+  me.finish = (why) => { if (ear !== me) return; ear = null; clearTimeout(me.t); if (['broken', 'not-allowed', 'service-not-allowed'].includes(why)) { if (micOK && !fails++) why = 'pause'; else { noMic = true; micOK = false; } } over(why); me.done?.(); };
   const go = () => {
-    if (ear !== me) return; let parts = [], began = Date.now(), why = ''; const r = me.r = new Heard(); r.lang = navigator.language || 'en-US'; r.continuous = true; r.interimResults = true;
-    r.onresult = (e) => { parts = Array.from(e.results, (x) => x[0]?.transcript || ''); me.text = joinHeard(parts); if (ear === me) show(me.text); };
-    r.onerror = (e) => { why = e.error; };
-    r.onend = () => {
-      if (ear !== me) return; const got = me.text; me.text = ''; sink(got); show('');
-      if (!me.on) return finish('');
-      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported'].includes(why)) return finish(why);
-      quiet = got ? 0 : quiet + 1; quick = !got && Date.now() - began < 1200 ? quick + 1 : 0;
-      if (quick >= 3) return finish('broken'); if (quiet >= 4) return finish('quiet'); me.t = setTimeout(go, 250); return undefined;
-    };
-    try { r.start(); } catch (e) { finish('broken'); }
+    if (ear !== me) return; const began = Date.now(); me.live = true;
+    me.h = hear({ go: (t) => { me.text = t; if (ear === me) show(t); }, ready: () => { if (ear === me && !me.ready) { me.ready = true; show(''); } }, end: (why) => {
+      me.live = false; if (ear !== me) return; const got = me.text; me.text = ''; sink(got); show(''); if (!me.on) { me.finish(''); return; }
+      if (['not-allowed', 'service-not-allowed', 'network', 'language-not-supported'].includes(why) || (!micOK && ['audio-capture', 'broken'].includes(why))) { me.finish(why); return; }
+      if (got) quiet = bad = 0; else if (['aborted', 'stuck', 'audio-capture', 'broken'].includes(why) || Date.now() - began < 1000) bad++; else { quiet++; bad = 0; }
+      if (bad >= 5) me.finish('broken'); else if (quiet >= 4) me.finish('quiet'); else me.t = setTimeout(go, bad ? 300 * bad : 120);
+    } });
   };
   go();
 }
 function hush(keepIt = true) { // stop, and wait a moment for the last words
-  const me = ear; if (!me) return Promise.resolve(); me.on = false; clearTimeout(me.t); if (!keepIt) { ear = null; try { me.r.onend = null; me.r.abort(); } catch (e) { /* */ } return Promise.resolve(); }
-  return new Promise((ok) => { const end = () => { if (ear === me) me.r.onend?.(); ok(); }; me.done = ok; setTimeout(end, 1500); try { me.r.stop(); } catch (e) { end(); } });
+  const me = ear; if (!me) return Promise.resolve(); me.on = false; clearTimeout(me.t); if (!keepIt) { ear = null; me.h?.kill(); return Promise.resolve(); }
+  return new Promise((ok) => { me.done = ok; if (me.live) me.h.stop(); else me.finish(''); });
 }
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (ear) hush(); else if (endAsk) endAsk(); } }); // a phone cuts the microphone off in the background
+const hearing = (live) => (live ? '“' + live.replace(/,,/g, ',').slice(-90) + '”' : ear?.ready ? 'Listening…' : 'One second…');
+const WHY = { pause: 'The microphone paused. Tap to keep going.', quiet: 'It went quiet, so I stopped listening.', network: 'Listening needs an internet connection.' };
 function talk(pre = null, inRoom = '', inSpot = '') {
   if (offline) { toast('No connection right now. Try again when you\'re back online.'); return; }
   if (T && !count(T.secs)) T = null;
   if (!T) { let old = null; try { old = JSON.parse(sessionStorage.getItem('foundIt.said')); } catch (e) { /* */ } T = old && count(old.secs) ? old : { secs: [], at: {}, pre }; }
   T.pre = pre; const p = place(pre); if (p) { const s = splitSpot(roomNamed(p.room)?.furn, p.spot); T.at = { room: p.room, furn: s.piece, spot: s.piece ? low(s.part || s.other) : p.spot }; } else if (inRoom) { const s = splitSpot(roomNamed(inRoom)?.furn, inSpot); T.at = { room: inRoom, furn: s.piece, spot: s.piece ? low(s.part || s.other) : inSpot }; }
-  let typing = !Heard, note = '';
+  let typing = !Heard || noMic, note = ''; const knows = D.items.length > 0 || get('foundIt.talked'); put('foundIt.talked', 1);
   const d = dlg('<div id="tk"></div>'); d.className = 'talk';
   const where = (s) => [s.room ? roomText(s.room) : 'Which room?', spotName(s)].filter(Boolean).join(' › ');
   const unsure = (s) => { const rm = roomNamed(s.room); if (!s.room) return ''; if (!rm) return 'new room'; const k = kindOf((s.spot || '').replace(/\s*\d+$/, '').split(' ').pop()); return !s.furn && k && rm.furn.filter((f) => kindsOf(f).includes(k)).length > 1 ? 'on which one?' : ''; };
@@ -725,20 +748,21 @@ function talk(pre = null, inRoom = '', inSpot = '') {
   const secHTML = (secs, live) => secs.map((s, i) => `<section class="sec"><button class="tag ${s.room ? '' : 'ask'}" data-sec="${i}" ${live ? 'tabindex="-1"' : ''}>${esc(where(s))}${unsure(s) ? `<i>${unsure(s)}</i>` : ''}</button><div class="things">${s.things.map((t, j) => `<button data-th="${i},${j}">${esc(t)}${old(t) ? `<small>also in ${esc(old(t))}</small>` : ''}</button>`).join('') || '<span class="hint">Nothing here yet</span>'}</div></section>`).join('');
   const draw = (live = '') => {
     const secs = live ? merged(read(live).secs) : T.secs, n = count(secs), on = !!ear, box = $('list'), keepAt = d.scrollTop;
-    if (on && $('heard')) { box.innerHTML = secHTML(secs, true); $('heard').textContent = live ? '“' + live.slice(-90) + '”' : 'Listening…'; box.lastElementChild?.scrollIntoView({ block: 'nearest' }); return; }
+    if (on && $('heard')) { box.innerHTML = secHTML(secs, true); $('heard').textContent = hearing(live); $('tk').querySelector('[data-a=save]').hidden = !n; box.lastElementChild?.scrollIntoView({ block: 'nearest' }); return; }
     $('tk').innerHTML = `<h2>${on ? 'Listening' : n ? `${n} ${n === 1 ? 'thing' : 'things'} so far` : 'Say what you have'}</h2>
-      ${on ? '<p class="heard" id="heard" aria-live="off">Listening…</p>' : n ? '<p class="hint" style="margin-top:4px">Tap anything to fix it. Nothing is saved yet.</p>' : p || inRoom ? `<div class="eg"><p>${p ? `For <b>${esc(label(p))}</b>. Just say what's there: “tent, sleeping bags…”` : `For <b>${esc(roomText(inRoom))}</b>. Say the shelf, then what's on it: “<b>Top shelf:</b> tent, sleeping bags. <b>Middle shelf:</b> ice skates…”`}</p></div>` : `<div class="eg"><p>“Storage room. <b>Left top shelf:</b> tent, sleeping bags. <b>Left middle shelf:</b> ice skates, bike helmet…”</p></div><p class="hint">Say the room, then the shelf or drawer, then what's on it. When you get to the next shelf, just say it.</p>`}
+      ${on ? `<p class="heard" id="heard" aria-live="off">${hearing('')}</p>${knows || n ? '' : EG1}` : n ? '<p class="hint" style="margin-top:4px">Tap anything to fix it. Nothing is saved yet.</p>' : ''}
       ${note ? `<p class="note">${note}</p>` : ''}
       <div id="list">${secHTML(secs, on)}</div>
       ${typing && !on ? `<label for="ty">${Heard ? 'Type your list' : 'Tap here, then the microphone on your keyboard'}</label><textarea class="f" id="ty" rows="3" placeholder="Hall closet, top shelf: hats, scarves"></textarea><div class="row"><button class="${n ? 'alt' : 'go'}" data-a="read">Add to the list</button></div>` : ''}
-      <div class="foot">${on ? `<button class="go stop" data-a="stop"><i></i> Stop</button>` : `${Heard ? `<button class="${n ? 'alt' : 'go'}" data-a="talk">${ICON.mic} ${n ? 'Say more' : 'Start talking'}</button>` : ''}${n ? `<button class="go" data-a="save">Save ${n === 1 ? 'it' : 'all ' + n}</button>` : ''}`}</div>
-      ${on ? '' : `<div class="row small">${Heard && !typing ? '<button class="link" data-a="type">Type it instead</button>' : ''}${T.secs.length ? '<button class="link warn" data-a="clear">Start over</button>' : ''}<button class="link" data-a="x">${n ? 'Finish later' : 'Close'}</button></div>`}`;
+      <div class="foot">${on ? `<button class="go stop" data-a="stop"><i></i> Stop</button><button class="go" data-a="save" ${n ? '' : 'hidden'}>Save</button>` : `${Heard ? `<button class="${n ? 'alt' : 'go'}" data-a="talk">${ICON.mic} ${n ? 'Say more' : 'Start talking'}</button>` : ''}${n ? `<button class="go" data-a="save">Save ${n === 1 ? 'it' : 'all ' + n}</button>` : ''}`}</div>
+      ${on ? '<div class="row small"><button class="link" data-a="type">Type it instead</button><button class="link" data-a="x">Close</button></div>' : `<div class="row small">${Heard && !typing ? '<button class="link" data-a="type">Type it instead</button>' : ''}${T.secs.length ? '<button class="link warn" data-a="clear">Start over</button>' : ''}<button class="link" data-a="x">${n ? 'Finish later' : 'Close'}</button></div>`}`;
     d.scrollTop = on ? d.scrollHeight : keepAt;
   };
+  const EG1 = '<p class="hint" style="margin-top:8px">Say the shelf, then what\'s on it: “Top shelf, tent, sleeping bags. Middle shelf, ice skates.”</p>';
   const over = (why) => {
-    const mic = 'Or tap the box below and use the microphone on your keyboard.'; if (why && why !== 'quiet') typing = true;
-    note = { 'not-allowed': `Found It isn't allowed to use the microphone. You can allow it in your browser's settings. ${mic}`, quiet: 'I stopped listening because it went quiet.', network: 'Listening needs an internet connection.', 'audio-capture': `I can't find a microphone. ${mic}` }[why] || (why ? `Listening doesn't work in this app or browser. ${mic}` : '');
-    if (d.open && T) { draw(); if (why && why !== 'quiet') $('ty')?.scrollIntoView({ block: 'center' }); }
+    const mic = 'Or tap the box below and use the microphone on your keyboard.'; if (why && !WHY[why]) typing = true;
+    note = WHY[why] || { 'not-allowed': `Found It isn't allowed to use the microphone. You can allow it in your browser's settings. ${mic}`, 'audio-capture': `I can't find a microphone. ${mic}` }[why] || (why ? `Listening doesn't work in this app or browser. ${mic}` : '');
+    if (d.open && T) { draw(); if (why && !WHY[why]) $('ty')?.scrollIntoView({ block: 'center' }); }
   };
   d.onclose = () => { hush(false); d.className = ''; d.onclick = null; };
   const start = () => { note = ''; if (!Heard) return; listen((t) => { if (T && d.open) draw(t); }, over); draw(); };
@@ -776,15 +800,15 @@ function talk(pre = null, inRoom = '', inSpot = '') {
     if (!ok) { if (some) { await load().catch(() => {}); render(); } stash(); draw(); return; }
     put('foundIt.last', last); dropDraft(); q = ''; room = (oneRoom && place(last)?.room) || ''; render();
     d.onclose = null; d.className = ''; dlg(`<h2>Saved ${total} ${total === 1 ? 'thing' : 'things'}</h2><p style="margin-top:8px">${spots === 1 ? `They're in ${esc(label(place(last)))}.` : `They're sorted into ${spots} places.`} Search for any of them to see where it is.</p><div class="row"><button class="go" data-more>${ICON.mic} Another spot</button><button class="alt" data-x>Done</button></div>`);
-    d.onclick = (e) => { const c = e.target.closest('button')?.dataset; if (!c) return; if ('more' in c) { d.onclick = null; talk(); } else shut(); };
+    d.onclick = (e) => { const c = e.target.closest('button')?.dataset; if (!c) return; if ('more' in c) { d.onclick = null; talk(null, place(last)?.room || ''); } else shut(); };
   };
   d.onclick = async (e) => {
-    const b = e.target.closest('button'); if (!b || b.closest('form')) return; const a = b.dataset.a;
+    let b = e.target.closest('button'); if (!b || b.closest('form')) return; const a = b.dataset.a;
     if (b.dataset.th || b.dataset.sec) { if (ear) { await hush(); return; } if (b.dataset.sec) fixPlace(+b.dataset.sec); else fixThing(...b.dataset.th.split(',').map(Number)); } else if (a === 'talk') start(); else if (a === 'stop') { b.disabled = true; await hush(); }
-    else if (a === 'type') { typing = true; note = ''; draw(); $('ty').focus(); } else if (a === 'read') { const v = $('ty').value; if (!v.trim()) { $('ty').focus(); return; } take(v); note = ''; draw(); } else if (a === 'clear') { if (count(T.secs) > 3 && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to clear it all'; return; } const pr = T.pre, pl = place(pr); dropDraft(); T = { secs: [], at: pl ? { room: pl.room, furn: '', spot: pl.spot } : inRoom ? { room: inRoom, furn: '', spot: inSpot } : {}, pre: pr }; note = ''; draw(); }
-    else if (a === 'save') { if ($('ty')?.value.trim()) { take($('ty').value); draw(); toast('I added what was in the box. Check it, then save.'); return; } save(b); } else if (a === 'x') { if (!count(T.secs)) dropDraft(); shut(); }
+    else if (a === 'type') { typing = true; if (ear) await hush(); note = ''; draw(); $('ty').focus(); } else if (a === 'read') { const v = $('ty').value; if (!v.trim()) { $('ty').focus(); return; } take(v); note = ''; draw(); } else if (a === 'clear') { if (count(T.secs) > 3 && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to clear it all'; return; } const pr = T.pre, pl = place(pr); dropDraft(); T = { secs: [], at: pl ? { room: pl.room, furn: '', spot: pl.spot } : inRoom ? { room: inRoom, furn: '', spot: inSpot } : {}, pre: pr }; note = ''; draw(); }
+    else if (a === 'save') { if (ear) { b.disabled = true; await hush(); if (!T || !count(T.secs)) return; draw(); b = $('tk').querySelector('[data-a=save]'); } if ($('ty')?.value.trim()) { take($('ty').value); draw(); toast('I added what was in the box. Check it, then save.'); return; } save(b); } else if (a === 'x') { if (!count(T.secs)) dropDraft(); shut(); }
   };
-  draw();
+  if (typing) draw(); else start(); // tapping the button was asking to talk
 }
 function itemForm(i) {
   const p = place(i.place);
